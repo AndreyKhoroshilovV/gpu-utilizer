@@ -1,7 +1,7 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![Beta 0.2.0b1](https://img.shields.io/badge/beta-0.2.0b1-7951C4)](gpu_utilizer/__init__.py)
+[![PyPI 0.2.0b1](https://img.shields.io/badge/PyPI-0.2.0b1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.2.0b1/)
 [![Windows tests — 501 passed, 1 skipped](https://img.shields.io/badge/tests-501_passed_%C2%B7_1_skipped-18794E?logo=pytest&logoColor=white)](#what-remains-untested)
 [![Line coverage 93.4%](https://img.shields.io/badge/coverage-93.4%25-16845E)](docs/ci.md#code-coverage)
 [![Ruff and ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#development)
@@ -43,17 +43,19 @@ A queue helps most when requests arrive in bursts or several models share a GPU.
 
 ## Quick start
 
-Install the [beta wheel](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.2.0b1) in a virtual environment with pip, or add it to an existing uv project.
+Install the [beta from PyPI](https://pypi.org/project/gpu-utilizer/0.2.0b1/) in a virtual environment with pip, or add it to an existing uv project.
 
 ```shell
-python -m pip install "https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/download/v0.2.0b1/gpu_utilizer-0.2.0b1-py3-none-any.whl"
+python -m pip install "gpu-utilizer==0.2.0b1"
 ```
 
 ```shell
-uv add "https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/download/v0.2.0b1/gpu_utilizer-0.2.0b1-py3-none-any.whl"
+uv add "gpu-utilizer==0.2.0b1"
 ```
 
 In a uv project, run CLI commands with `uv run`, for example `uv run gpu-util --version`.
+
+[GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.2.0b1) also provides the source archive, SHA-256 checksums and optional [native wheels](docs/native.md) for Windows x64 on CPython 3.11 and 3.14.
 
 Start with Python 3.11 or 3.12 and Redis 7+ with Lua support. The [starter project](#create-a-project-without-the-repository) runs on CPU. [GPU inference](#run-pytorch-inference) uses the same submission API.
 
@@ -437,6 +439,12 @@ The static server `API_KEY` grants client permissions. Administration requires a
 `await client.get_memory(task_id)` searches the latest 500 jobs. Open the [dashboard](http://127.0.0.1:8000/), [metrics](http://127.0.0.1:8000/metrics) or [API documentation](#local-api) in your browser. Calls such as `await client.set_auto_scaling(False)` and `await client.set_workers(3)` affect only the local pool. Configure separate agents directly when running with `--api-only`.
 
 ## Deployment
+
+Prebuilt Linux x64 images are available from [GitHub Container Registry](https://github.com/AndreyKhoroshilovV/gpu-utilizer/pkgs/container/gpu-utilizer). Choose `api` for the API and dashboard, `cuda12` for CuPy, or `pytorch` for PyTorch.
+
+```shell
+docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.2.0b1-api
+```
 
 Configure `ADMIN_API_KEY` or [an identity provider](docs/auth.md) before starting the API. Use HTTPS and gRPC with TLS across the network. Restrict Redis access and run only trusted handlers.
 

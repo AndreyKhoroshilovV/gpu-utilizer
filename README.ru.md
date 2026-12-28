@@ -1,7 +1,7 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![Бета 0.2.0b1](https://img.shields.io/badge/beta-0.2.0b1-7951C4)](gpu_utilizer/__init__.py)
+[![PyPI 0.2.0b1](https://img.shields.io/badge/PyPI-0.2.0b1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.2.0b1/)
 [![Тесты Windows — 501 прошёл, 1 пропущен](https://img.shields.io/badge/tests-501_passed_%C2%B7_1_skipped-18794E?logo=pytest&logoColor=white)](#что-ещё-не-тестировали)
 [![Покрытие строк 93,4%](https://img.shields.io/badge/coverage-93.4%25-16845E)](docs/ci.ru.md#покрытие-кода)
 [![Проверки Ruff и ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#проверки)
@@ -43,17 +43,19 @@
 
 ## Быстрый запуск
 
-Установите [бета-версию](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.2.0b1) через pip в виртуальное окружение или добавьте её в проект с uv.
+Установите [бета-версию с PyPI](https://pypi.org/project/gpu-utilizer/0.2.0b1/) через pip в виртуальное окружение или добавьте её в проект с uv.
 
 ```shell
-python -m pip install "https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/download/v0.2.0b1/gpu_utilizer-0.2.0b1-py3-none-any.whl"
+python -m pip install "gpu-utilizer==0.2.0b1"
 ```
 
 ```shell
-uv add "https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/download/v0.2.0b1/gpu_utilizer-0.2.0b1-py3-none-any.whl"
+uv add "gpu-utilizer==0.2.0b1"
 ```
 
 В проекте с uv запускайте команды через `uv run`, например `uv run gpu-util --version`.
+
+В [GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.2.0b1) также доступны исходники, контрольные суммы SHA-256 и [нативные сборки](docs/native.ru.md) для Windows x64 с CPython 3.11 и 3.14.
 
 Для первого запуска достаточно Python 3.11 или 3.12 и Redis 7+ с Lua. [Команда `gpu-util init`](#запустить-свой-проект-из-wheel) создаёт модуль `tasks.py` с простым примером. Воркер считает квадраты чисел на CPU, поэтому очередь можно попробовать без видеокарты. Задания для [классификации фотографий на GPU](#реальный-pytorch) отправляются так же.
 
@@ -401,6 +403,12 @@ print(job.get())
 Обработчик `@gpu_task("train", resumable=True)` периодически проверяет `ctx.should_yield()`. Для уступки места срочной работе сохраните состояние через `ctx.checkpoint(step=i + 1, progress=fraction)` и верните `ctx.yield_task()`. Новая попытка читает `ctx.task.resume_state` или `ctx.resume_from`. Пример приведён в [sum_range](examples/jobs.py). Сохраняйте веса отдельно и передавайте ссылку. Контрольная точка попадает в очередь при возврате из функции. Произвольные CUDA-ядра нельзя поставить на паузу этим механизмом.
 
 ## Развёртывание
+
+Готовые образы для Linux x64 доступны в [GitHub Container Registry](https://github.com/AndreyKhoroshilovV/gpu-utilizer/pkgs/container/gpu-utilizer). Выберите `api` для API и панели, `cuda12` для CuPy или `pytorch` для PyTorch.
+
+```shell
+docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.2.0b1-api
+```
 
 Перед запуском API настройте `ADMIN_API_KEY` или [вход через провайдера](docs/auth.ru.md). Для доступа по сети используйте HTTPS и gRPC с TLS. Ограничьте доступ к Redis и запускайте только доверенные обработчики.
 
