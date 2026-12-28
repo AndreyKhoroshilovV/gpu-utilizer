@@ -509,12 +509,12 @@ print(job.get())
 | --- | --- | --- |
 | Несколько GPU и серверов | API и отдельный агент на одном компьютере | Распределение заданий между физическими картами и между хостами |
 | NVIDIA MIG и MPS | [Выбор раздела и блокировки](tests/test_devices.py) с имитацией драйвера, [поведение клиента MPS](tests/test_mps.py) | Реальное разделение GPU на изолированные части (MIG) и совместную работу процессов через службу MPS на Linux |
-| Контейнеры | Три конфигурации Compose, HTTP и gRPC в образе `api`. В тестовом контейнере с `--gpus all` проверены PyTorch на CUDA 13.2 и все пять обработчиков CuPy на CUDA 12.9 через gRPC | Сборку и запуск готовых образов `pytorch`, `cuda12` и `dev` |
+| Контейнеры | Три конфигурации Compose и сборка всех четырёх образов. HTTP и gRPC проверили в `api` и `dev`. В тестовом контейнере с `--gpus all` проверены PyTorch на CUDA 13.2 и все пять обработчиков CuPy на CUDA 12.9 через gRPC | Выполнение задач на GPU в релизных образах `pytorch` и `cuda12` |
 | Внешние серверы | [Адаптер LLM](tests/test_api_llm.py) и [клиент Triton](tests/test_load_benchmark.py) с имитацией HTTP-ответов | Запросы к реальному серверу языковой модели и к NVIDIA Triton |
 | Авторизация | [Keycloak 26.8.4](docs/auth.ru.md#keycloak) на localhost, вход в Chrome, группы и права, выдача и отзыв ключей, OAuth через HTTP и gRPC. [Тесты JWT](tests/test_identity.py) | Другие провайдеры, внешний HTTPS-прокси и реальный Teleport Application Access |
 | Длительная нагрузка и сбои | [Полчаса работы](docs/load-soak.json), перезапуск одного Redis и падение воркера | Непрерывную работу в течение суток и переключение на резервный сервер Redis |
 
-В [CI](.github/workflows/ci.yml) предусмотрены проверки на Ubuntu с Python 3.11, 3.12, 3.13 и 3.14. Эти задания GitHub Actions для беты ещё не запускались.
+В [GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/runs/52313811326) прошли тесты на CPU под Ubuntu с Python 3.11, 3.12, 3.13 и 3.14. На Python 3.11 покрытие строк составило 91,3%. В [CI](.github/workflows/ci.yml) также проверили установленный wheel с Redis 7.
 
 ## Проверки
 

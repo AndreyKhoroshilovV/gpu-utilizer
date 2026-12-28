@@ -524,12 +524,12 @@ All three environments skipped the [two-GPU test](tests/test_multi_gpu.py). Some
 | --- | --- | --- |
 | Multiple devices and hosts | API and a standalone agent on one machine | Scheduling across physical GPUs or hosts |
 | NVIDIA MIG and MPS | [Partition selection and leases](tests/test_devices.py) with simulated driver responses, [MPS client behavior](tests/test_mps.py) | Physical GPU partitions and multiple processes using a live MPS daemon on Linux |
-| Containers | Three Compose configurations, HTTP and gRPC in the `api` image. A test container with `--gpus all` ran PyTorch on CUDA 13.2 and all five CuPy handlers over gRPC on CUDA 12.9 | Building and running the `pytorch`, `cuda12` and `dev` images |
+| Containers | Three Compose configurations and all four Docker builds. The `api` and `dev` images passed HTTP and gRPC checks. A test container with `--gpus all` ran PyTorch on CUDA 13.2 and all five CuPy handlers over gRPC on CUDA 12.9 | GPU execution in the release images `pytorch` and `cuda12` |
 | External servers | [LLM adapter](tests/test_api_llm.py) and [Triton client](tests/test_load_benchmark.py) with mock HTTP responses | Live language model and NVIDIA Triton servers |
 | Authentication | Local [Keycloak 26.8.4](docs/auth.md#keycloak), Chrome login, group permissions, key issuance and revocation, OAuth over HTTP and gRPC. [JWT checks](tests/test_identity.py) | Other identity providers, an external HTTPS proxy and live Teleport Application Access |
 | Sustained load and failures | [30 minutes of traffic](docs/load-soak.json), a Redis restart and worker termination | A 24-hour run and Redis primary failover |
 
-The [CI workflow](.github/workflows/ci.yml) targets Ubuntu with Python 3.11, 3.12, 3.13 and 3.14. These GitHub Actions jobs have yet to run for this beta.
+[GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/runs/52313811326) passed the CPU tests on Ubuntu with Python 3.11, 3.12, 3.13 and 3.14. CPU line coverage on Python 3.11 was 91.3%. The [CI workflow](.github/workflows/ci.yml) also tested the installed wheel against Redis 7.
 
 ## Configuration
 

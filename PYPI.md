@@ -107,7 +107,7 @@ See `docs/native.md` in the source distribution for the ResNet-18 comparison of 
 - The two-GPU test was skipped. Multi-host scheduling, physical MIG partitions and a live MPS daemon remain untested.
 - The LLM adapter and Triton client used simulated HTTP responses. The integration tests did not run against live inference servers.
 - Local Keycloak 26.8.4 tests covered browser login, permissions and OAuth access tokens over HTTP and gRPC. Teleport tests used simulated responses.
-- Tests covered all three Compose configurations and the `api` image. A separate GPU test container ran PyTorch and all five built-in CuPy handlers. The `pytorch`, `cuda12` and `dev` images still need build and startup tests.
+- [GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/runs/52313811326) tested Python 3.11–3.14 on Ubuntu, checked all three Compose configurations and built all four Docker images. A separate GPU test container ran PyTorch and all five built-in CuPy handlers. GPU execution in the `pytorch` and `cuda12` release images remains untested.
 - A 24-hour load test and Redis primary failover remain unverified.
 
 ## Operating limits
