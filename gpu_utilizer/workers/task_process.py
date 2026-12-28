@@ -78,8 +78,19 @@ def _child_main(
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     except (ValueError, OSError):
         pass
+    local_device = (runtime_config or {}).get("local_device")
+    if local_device is not None:
+        # The spawned child inherits the parent environment. Strip deployment
+        # secrets before importing any user handlers, including on MIG.
+        from ..local_redis import private_env
+
+        for name in os.environ.keys() - private_env().keys():
+            del os.environ[name]
     if mig_uuid is not None:
         os.environ["CUDA_VISIBLE_DEVICES"] = mig_uuid
+    elif local_device:
+        # A local launch pins a visible UUID or explicitly hides all GPUs.
+        os.environ["CUDA_VISIBLE_DEVICES"] = local_device
     elif gpu_ids:
         os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(map(str, gpu_ids))
 

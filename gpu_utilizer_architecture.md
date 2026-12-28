@@ -2,6 +2,31 @@
 
 [Русский](gpu_utilizer_architecture.ru.md) · [Quick start](README.md#quick-start) · [Configuration](docs/operations.md) · [What remains untested](README.md#what-remains-untested)
 
+The [Redis-backed server](#server-architecture) is the main deployment mode. [Docker Compose](README.md#quick-start) starts the queue, API and GPU agent together. A single-process queue is also available for experiments.
+
+## Where does a job run?
+
+The [`@gpu` decorator](gpu_utilizer/easy.py) registers a function at import time. A direct call runs that function immediately. For `.delay()` and `.map()`, the client chooses a route **before** submitting any inputs.
+
+```mermaid
+flowchart TD
+    F["@gpu · delay / map"] --> D{"Server selected?"}
+    D -->|No| Q["In-process queue"]
+    Q --> T["Device selection and adaptive batching"]
+    T --> L["Worker threads and shared model cache per device"]
+    L --> J["LocalJob · Python value or exception"]
+    D -->|Yes| A["SDK · gRPC or HTTP"]
+    A --> R["Authenticated API and Redis"]
+    R --> W["Agent and isolated worker process"]
+    W --> H["Job · result by ID"]
+```
+
+[Local execution](docs/local.md) keeps the inputs, results and model references in the caller's process. The [scheduler](gpu_utilizer/local.py) groups compatible inputs and selects a visible device. The [tuner](gpu_utilizer/local_tuning.py) uses throughput observations and memory estimates to adjust batch sizes and concurrency. The [adapters](docs/adapters.md) prepare batches for each inference library. A worker thread cannot forcibly interrupt a running Python function. Process exit loses queued work.
+
+An explicit client, `gpu.connect()` or `GPU_UTIL_URL` selects server execution. A remote failure reaches the caller without a second execution locally. The [temporary launcher](gpu_utilizer/launcher.py) uses this same route with a short-lived key, a private Redis instance and one worker. For recovery across restarts, deploy a persistent server.
+
+## Server architecture
+
 The application submits a job and gets an ID. While the application handles other requests, an agent finds a GPU and decides which jobs can run together. The worker keeps the model loaded between calls. Each job gets its own result.
 
 <picture>

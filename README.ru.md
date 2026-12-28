@@ -1,9 +1,9 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![PyPI 0.2.0b1](https://img.shields.io/badge/PyPI-0.2.0b1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.2.0b1/)
-[![Тесты Windows — 501 прошёл, 1 пропущен](https://img.shields.io/badge/tests-501_passed_%C2%B7_1_skipped-18794E?logo=pytest&logoColor=white)](#что-ещё-не-тестировали)
-[![Покрытие строк 93,4%](https://img.shields.io/badge/coverage-93.4%25-16845E)](docs/ci.ru.md#покрытие-кода)
+[![PyPI 0.3.0b1](https://img.shields.io/badge/PyPI-0.3.0b1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.3.0b1/)
+[![Тесты Windows — пройдено 608, 1 пропущен](https://img.shields.io/badge/tests-608_passed_%C2%B7_1_skipped-18794E?logo=pytest&logoColor=white)](#что-ещё-не-тестировали)
+[![Покрытие строк 94,0%](https://img.shields.io/badge/coverage-94.0%25-16845E)](docs/ci.ru.md#покрытие-кода)
 [![Проверки Ruff и ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#проверки)
 [![Лицензия MIT](https://img.shields.io/badge/license-MIT-346AAF)](LICENSE)
 
@@ -16,13 +16,15 @@
 [![CuPy](https://img.shields.io/badge/CuPy-2876A6)](gpu_utilizer/handlers/builtin.py)
 [![Docker](https://img.shields.io/badge/Docker-146CC2?logo=docker&logoColor=white)](#развёртывание)
 
-**GPU Utilizer** — очередь фоновых задач для Python и видеокарт NVIDIA. Приложение отправляет задания через `.delay()` или `.map()`. Воркеры объединяют совместимые запросы и повторно используют модели в видеопамяти.
+**GPU Utilizer** — очередь фоновых задач на Python для видеокарт NVIDIA. **Основной режим работы — сервер с Redis.** Несколько приложений могут пользоваться общей очередью, а воркеры продолжают выполнять задания после закрытия клиента и повторно используют загруженные модели.
+
+Если не хочется устанавливать Redis и настраивать воркеры вручную, запустите всё через [Docker Compose](#быстрый-запуск).
 
 ![Фотографии, звук и маски изображений поступают из очередей на общую видеокарту](docs/figures/gpu-queue.webp)
 
-[English](README.md) · [Быстрый запуск](#быстрый-запуск) · [Панель](#посмотреть-панель) · [Локальный API](#локальный-api) · [Архитектура](#архитектура) · [Свой обработчик](#свой-обработчик) · [PyTorch](#реальный-pytorch) · [Доступ и SSO](docs/auth.ru.md) · [Замеры](#производительность) · [Проверки](#проверки)
+[English](README.md) · [Быстрый запуск](#быстрый-запуск) · [Панель](#локальный-api) · [Локальный API](#локальный-api) · [Архитектура](#архитектура) · [Свой обработчик](#свой-обработчик) · [PyTorch](#реальный-pytorch) · [Доступ и SSO](docs/auth.ru.md) · [Замеры](#производительность) · [Проверки](#проверки)
 
-Бету проверили на одной RTX 3070 в Windows и в Linux-контейнере Docker Desktop. [Что ещё не тестировали](#что-ещё-не-тестировали).
+[Установка 0.3.0b1 через pip или uv](#опубликованная-бета-и-сервер-с-redis) · [Что ещё не тестировали](#что-ещё-не-тестировали).
 
 ## Что такое Sidekiq и зачем здесь очередь
 
@@ -37,27 +39,61 @@
 </picture>
 </a>
 
-[Sidekiq](https://github.com/sidekiq/sidekiq/wiki/The-Basics) — библиотека для Ruby, которая передаёт фоновые задания воркерам через Redis. GPU Utilizer использует ту же схему в Python. При выборе воркера планировщик учитывает, где уже загружена нужная модель и хватит ли свободной видеопамяти. Если памяти мало, задание может остаться в очереди до освобождения ресурсов.
+[Sidekiq](https://github.com/sidekiq/sidekiq/wiki/The-Basics) — библиотека для Ruby, которая передаёт фоновые задания воркерам через Redis. В серверном режиме GPU Utilizer использует ту же схему в Python. При выборе воркера планировщик учитывает, где уже загружена нужная модель и хватит ли свободной видеопамяти. Если памяти мало, задание может остаться в очереди до освобождения ресурсов.
 
 Для редких запросов к уже загруженной модели прямой вызов может быть быстрее. Сравнивайте время ожидания и число готовых результатов в секунду. [В одном из замеров](#производительность) четвёртый воркер даже снизил скорость.
 
 ## Быстрый запуск
 
-Установите [бета-версию с PyPI](https://pypi.org/project/gpu-utilizer/0.2.0b1/) через pip в виртуальное окружение или добавьте её в проект с uv.
+### Сервер с Redis через Docker Compose
+
+[Docker Compose](docker-compose.yml) запускает Redis, API, веб-панель и GPU-агент вместе. Redis хранит данные очереди в отдельном томе. Стандартная конфигурация использует CuPy для CUDA 12. Понадобится Docker с доступом к видеокарте NVIDIA.
+
+В корне репозитория выполните команды для своей оболочки. Когда появится запрос, вставьте случайный ключ администратора из менеджера паролей. Используйте печатные символы ASCII без пробелов.
+
+**PowerShell 7.1+**
+
+```powershell
+$env:ADMIN_API_KEY = Read-Host -MaskInput 'ADMIN_API_KEY'
+docker compose up --build -d --wait
+```
+
+**Bash**
+
+```bash
+read -rsp 'ADMIN_API_KEY ' ADMIN_API_KEY
+echo
+export ADMIN_API_KEY
+docker compose up --build -d --wait
+```
+
+1. Откройте [веб-панель](http://127.0.0.1:8000/) и войдите с этим ключом.
+2. Выберите **Отправить задание → Взять пример → Дождаться ответа**. Обработчик `echo` проверит очередь и воркер на CPU. В том же браузере можно открыть [Swagger UI](http://127.0.0.1:8000/docs).
+3. Для приложения выпустите отдельный ключ с правами `jobs:submit` и `jobs:read` в разделе **Ключи API → Создать ключ**. На клиенте сохраните этот ключ в `API_KEY` и задайте `GPU_UTIL_URL=grpc://127.0.0.1:50051`. Установите свой обработчик на воркерах и перед запуском укажите его модуль в `HANDLER_MODULES`.
+
+**Если видеокарты нет**, оставьте тот же ключ и замените команду запуска на `docker compose -f docker-compose.dev.yml up --build -d --wait`. В [конфигурации для CPU](docker-compose.dev.yml) очередь тоже работает через Redis. Варианты с PyTorch и отдельным GPU-агентом описаны в разделе [«Развёртывание»](#развёртывание).
+
+Для остановки выполните `docker compose down` или `docker compose -f docker-compose.dev.yml down` для CPU. Обе команды сохраняют тома с данными.
+
+Если нужно только проверить Python-функцию, можно обойтись [очередью в памяти процесса](#эксперименты-в-одном-процессе-python). При выходе из Python задания пропадут.
+
+### Опубликованная бета и сервер с Redis
+
+Для запуска сервера без Docker установите [бета-версию с PyPI](https://pypi.org/project/gpu-utilizer/0.3.0b1/) через pip в виртуальное окружение или добавьте её в проект с uv.
 
 ```shell
-python -m pip install "gpu-utilizer==0.2.0b1"
+python -m pip install "gpu-utilizer==0.3.0b1"
 ```
 
 ```shell
-uv add "gpu-utilizer==0.2.0b1"
+uv add "gpu-utilizer==0.3.0b1"
 ```
 
 В проекте с uv запускайте команды через `uv run`, например `uv run gpu-util --version`.
 
-В [GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.2.0b1) также доступны исходники, контрольные суммы SHA-256 и [нативные сборки](docs/native.ru.md) для Windows x64 с CPython 3.11 и 3.14.
+В [GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.3.0b1) также доступны исходники, контрольные суммы SHA-256 и [нативные сборки](docs/native.ru.md) для Windows x64 с CPython 3.11 и 3.14.
 
-Для первого запуска достаточно Python 3.11 или 3.12 и Redis 7+ с Lua. [Команда `gpu-util init`](#запустить-свой-проект-из-wheel) создаёт модуль `tasks.py` с простым примером. Воркер считает квадраты чисел на CPU, поэтому очередь можно попробовать без видеокарты. Задания для [классификации фотографий на GPU](#реальный-pytorch) отправляются так же.
+Для запуска сервера достаточно Python 3.11 или 3.12 и Redis 7+ с Lua. [Команда `gpu-util init`](#запустить-свой-проект-из-wheel) создаёт модуль `tasks.py` с простым примером. Воркер считает квадраты чисел на CPU, поэтому очередь можно попробовать без видеокарты. Задания для [классификации фотографий на GPU](#реальный-pytorch) отправляются так же.
 
 **По умолчанию доступ к заданиям, панели и документации API закрыт.** Создайте случайный ключ в менеджере паролей, используя печатные символы ASCII без пробелов. В примерах ниже PowerShell 7.1+ запрашивает его через `Read-Host -MaskInput` и сохраняет в `ADMIN_API_KEY` текущего терминала. Для приложения выдайте отдельный клиентский ключ. [Ключи, права, OAuth, OIDC и Teleport](docs/auth.ru.md).
 
@@ -168,6 +204,49 @@ $env:ALLOW_UNAUTHENTICATED = $null
 ```
 
 В Bash достаточно `ALLOW_UNAUTHENTICATED=true gpu-util demo`. Любой, кто подключится к серверу в этом режиме, сможет управлять очередью. Управление ключами отключено. Перед настройкой ключей или SSO удалите флаг из окружения и `.env` либо задайте `false`.
+
+### Эксперименты в одном процессе Python
+
+Для локального запуска `@gpu` нужны Python 3.11+ и [GPU Utilizer 0.3.0b1](#опубликованная-бета-и-сервер-с-redis). Оставьте `GPU_UTIL_URL` незаданной. Из корня репозитория запустите [пример](examples/zero_config.py) через uv.
+
+```shell
+uv run --locked gpu-util run examples.zero_config
+```
+
+Если вы установили пакет через pip или uv, можно сразу запустить такой скрипт.
+
+```python
+from gpu_utilizer import gpu
+
+
+@gpu
+def square(value):
+    return value * value
+
+
+if __name__ == "__main__":
+    print(square.delay(7).get())            # 49
+    print(square.map([1, 2, 3, 4]).get())   # [1, 4, 9, 16]
+    gpu.shutdown()
+```
+
+При первой отправке задания очередь запускается прямо в процессе Python. Redis, Docker, ключи и открытые порты не нужны. В примере квадраты считает сам Python. Чтобы запустить модель на CUDA, используйте [адаптер PyTorch, Transformers, Diffusers или ONNX](docs/adapters.ru.md) либо [обработчик с отложенной загрузкой модели](docs/local.ru.md#загрузка-и-прогрев-модели).
+
+Чтобы увидеть [автоматический батчинг](examples/auto_batch.py) на тензорах, выполните следующую команду. При первом запуске uv может установить PyTorch. Пример создаст веса локально, сверит 96 результатов и выведет устройство и фактические размеры батчей.
+
+```shell
+uv run --locked --extra pytorch gpu-util run examples.auto_batch
+```
+
+| Задача | Как сделать |
+| --- | --- |
+| Передать модели несколько запросов за вызов | Добавьте `@gpu(batch_size="auto")` к функции, которая принимает список и возвращает по результату на каждый вход. Очередь подберёт размер батча по замерам. |
+| Узнать выбранное устройство и лимиты | Выполните `uv run --locked gpu-util doctor --local`. Вызовите `gpu.device()` внутри обработчика и `gpu.status()` в том же процессе. |
+| Проверить зависимости | Выполните `uv run --locked gpu-util deps`. Укажите профиль и `--install`, чтобы увидеть список недостающих пакетов и подтвердить установку. |
+| Попробовать отдельный воркер через gRPC | Выполните `uv run --locked gpu-util run examples.zero_config --server`. Команда запустит временный Redis и воркер, выдаст клиенту ключ с ограниченными правами. Понадобится `redis-server` в PATH или Docker с загруженным образом `redis:7-alpine`. |
+| Подключить общую постоянную очередь | Установите обработчик на воркерах и перед отправкой вызовите `gpu.connect(url, api_key=key)`. |
+
+Локальные задания живут до завершения процесса. Для восстановления после сбоя, отложенного запуска и веб-панели нужен [сервер с Redis](docs/operations.ru.md). Подробнее о [локальной очереди и подключении к серверу](docs/local.ru.md).
 
 ### Бинарная сборка и CinderX
 
@@ -407,7 +486,7 @@ print(job.get())
 Готовые образы для Linux x64 доступны в [GitHub Container Registry](https://github.com/AndreyKhoroshilovV/gpu-utilizer/pkgs/container/gpu-utilizer). Выберите `api` для API и панели, `cuda12` для CuPy или `pytorch` для PyTorch.
 
 ```shell
-docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.2.0b1-api
+docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.3.0b1-api
 ```
 
 Перед запуском API настройте `ADMIN_API_KEY` или [вход через провайдера](docs/auth.ru.md). Для доступа по сети используйте HTTPS и gRPC с TLS. Ограничьте доступ к Redis и запускайте только доверенные обработчики.
@@ -506,15 +585,18 @@ docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.2.0b1-api
 
 ## Что ещё не тестировали
 
-[Проверки с CUDA 13.2 и нагрузочными тестами](docs/ci.ru.md#полный-прогон-с-cuda) запускали на одной RTX 3070 (8 ГиБ).
+Для 0.3.0b1 [проверки с CUDA 13.2 и нагрузочными тестами](docs/ci.ru.md#полный-прогон-с-cuda) запускали на одной RTX 3070 (8 ГиБ).
 
-* **Windows, Redis 8.12.2.** На CPython 3.11.14 успешно завершился 501 тест из 502. [Покрытие строк](docs/ci.ru.md#покрытие-кода) пакета `gpu_utilizer` составило 93,4%. На CPython 3.14.11 с mypyc и CinderX в отдельном наборе из 413 тестов прошли 412, включая [тесты стенда](tests/test_latency_benchmark.py).
-* **Linux в Docker Desktop, Redis 7.0.15.** На CPython 3.11.18 прошли 411 тестов из 413. Проверка запуска клиента MPS вне Linux прошла в Windows и пропущена в контейнере.
+* **Windows, Redis 8.12.2.** На CPython 3.11.14 прошли 608 тестов из 609. [Покрытие строк](docs/ci.ru.md#покрытие-кода) пакета `gpu_utilizer` составило 94,0%. В версии 0.2.0b1 на CPython 3.14.11 с mypyc и CinderX в отдельном наборе из 413 тестов прошли 412, включая [тесты стенда](tests/test_latency_benchmark.py).
+* **Linux в Docker Desktop, Redis 7.0.15.** Для 0.2.0b1 на CPython 3.11.18 прошли 411 тестов из 413. Проверка запуска клиента MPS вне Linux прошла в Windows и пропущена в контейнере.
 
-Во всех трёх окружениях пропущен [тест на двух физических GPU](tests/test_multi_gpu.py). Некоторые тесты используют имитацию устройств или внешних сервисов.
+В чистом Linux-контейнере для версии 0.3.0b1 на CPU прошли 592 теста с покрытием 92,2%. В этот замер не вошли данные одного дочернего процесса из-за нечитаемого файла покрытия. Пропущено 6 тестов, ещё 11 с меткой GPU исключены из прогона.
+
+Во всех трёх окружениях с GPU пропущен [тест на двух физических GPU](tests/test_multi_gpu.py). Некоторые тесты используют имитацию устройств или внешних сервисов.
 
 | Сценарий | Что проверили | Что осталось проверить |
 | --- | --- | --- |
+| Локальная очередь и адаптеры | PyTorch, Transformers и Diffusers с небольшими моделями на CPU и CUDA. ONNX Runtime на CPU. Временный gRPC с Redis из PATH и через Docker | ONNX Runtime на GPU, крупные модели и производительность локальной очереди с несколькими GPU |
 | Несколько GPU и серверов | API и отдельный агент на одном компьютере | Распределение заданий между физическими картами и между хостами |
 | NVIDIA MIG и MPS | [Выбор раздела и блокировки](tests/test_devices.py) с имитацией драйвера, [поведение клиента MPS](tests/test_mps.py) | Реальное разделение GPU на изолированные части (MIG) и совместную работу процессов через службу MPS на Linux |
 | Контейнеры | Три конфигурации Compose и сборка всех четырёх образов. HTTP и gRPC проверили в `api` и `dev`. В тестовом контейнере с `--gpus all` проверены PyTorch на CUDA 13.2 и все пять обработчиков CuPy на CUDA 12.9 через gRPC | Выполнение задач на GPU в релизных образах `pytorch` и `cuda12` |
@@ -522,7 +604,7 @@ docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.2.0b1-api
 | Авторизация | [Keycloak 26.8.4](docs/auth.ru.md#keycloak) на localhost, вход в Chrome, группы и права, выдача и отзыв ключей, OAuth через HTTP и gRPC. [Тесты JWT](tests/test_identity.py) | Другие провайдеры, внешний HTTPS-прокси и реальный Teleport Application Access |
 | Длительная нагрузка и сбои | [Полчаса работы](docs/load-soak.json), перезапуск одного Redis и падение воркера | Непрерывную работу в течение суток и переключение на резервный сервер Redis |
 
-В [GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/runs/52313811326) прошли тесты на CPU под Ubuntu с Python 3.11, 3.12, 3.13 и 3.14. На Python 3.11 покрытие строк составило 91,3%. В [CI](.github/workflows/ci.yml) также проверили установленный wheel с Redis 7.
+Для 0.2.0b1 в [GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/runs/52313811326) прошли тесты на CPU под Ubuntu с Python 3.11, 3.12, 3.13 и 3.14. На Python 3.11 покрытие строк составило 91,3%. В [CI](.github/workflows/ci.yml) также проверили установленный wheel с Redis 7.
 
 ## Проверки
 

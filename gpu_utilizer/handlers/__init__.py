@@ -58,6 +58,7 @@ class RegisteredHandler(Protocol):
     """A callable with worker metadata and SDK methods attached by gpu_task."""
 
     __qualname__: str
+    _submission: HandlerSubmission
     gpu_task_name: str
     gpu_prepare: HandlerFn | None
     gpu_finalize: HandlerFn | None
@@ -456,6 +457,11 @@ def list_handlers() -> List[str]:
 def handler_options() -> dict[str, dict]:
     """Copy handler metadata for publication by a worker."""
     return {name: dict(opts) for name, opts in _OPTIONS.items()}
+
+
+def options_for(name: str) -> dict[str, Any]:
+    """Read the scheduling defaults for one registered handler."""
+    return _OPTIONS[name].copy()
 
 
 def is_async_handler(fn: HandlerFn) -> bool:

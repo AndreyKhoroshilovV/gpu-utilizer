@@ -98,7 +98,10 @@ def _cuda_probe() -> tuple[bool, str]:
     "--require-cuda", is_flag=True, help="Fail if no CUDA backend is available."
 )
 @click.option("--json", "as_json", is_flag=True, help="Print machine-readable checks.")
-def doctor(require_cuda: bool, as_json: bool) -> None:
+@click.option(
+    "--local", is_flag=True, help="Check @gpu devices without server settings or Redis."
+)
+def doctor(require_cuda: bool, as_json: bool, local: bool = False) -> None:
     """Check local dependencies, Redis and handler imports without submitting jobs."""
     checks: dict[str, dict[str, str]] = {}
 
@@ -123,6 +126,25 @@ def doctor(require_cuda: bool, as_json: bool) -> None:
             load_handler_modules(cfg.handler_modules)
         return ", ".join(list_handlers())
 
+    if local:
+        from .local_tuning import discover_devices
+
+        devices = discover_devices(refresh=True)
+        record("Python", True, platform.python_version())
+        record(
+            "Local devices",
+            any(device.index is not None for device in devices) or not require_cuda,
+            ", ".join(
+                f"{d.name} ({d.free_mb}/{d.total_mb} MiB free)"
+                if d.index is not None
+                else "cpu"
+                for d in devices
+            ),
+        )
+        available, message = _cuda_probe()
+        record("CUDA", available, message, require_cuda)
+        _report(checks, as_json)
+        return
     try:
         cfg = get_settings()
     except (ValidationError, SettingsError) as exc:

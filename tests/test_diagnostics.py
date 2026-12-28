@@ -155,3 +155,33 @@ def test_cuda_benchmark_synchronizes_and_excludes_warmup(monkeypatch):
     assert report["p95_ms"] == 3 and report["operations_per_second"] == 500
     assert torch.mm.call_count == torch.cuda.synchronize.call_count == 3
     torch.cuda.synchronize.assert_called_with("cuda:1")
+
+
+def test_local_doctor_ignores_server_settings_and_redis(local, monkeypatch):
+    from gpu_utilizer import local_tuning
+
+    monkeypatch.setattr(diagnostics, "get_settings", lambda: pytest.fail("read .env"))
+    monkeypatch.setattr(
+        diagnostics.Redis,
+        "from_url",
+        lambda *_a, **_kw: pytest.fail("connected to Redis"),
+    )
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
+    runner = CliRunner()
+    result = runner.invoke(diagnostics.doctor, ["--local", "--json"])
+    assert result.exit_code == 0
+    checks = json.loads(result.stdout)["checks"]
+    assert checks["Local devices"] == {"status": "ok", "detail": "cpu"}
+    assert "Redis" not in checks
+    assert (
+        runner.invoke(diagnostics.doctor, ["--local", "--require-cuda"]).exit_code == 1
+    )
+
+    monkeypatch.setattr(
+        local_tuning,
+        "discover_devices",
+        lambda **_: [local_tuning.Device(1, 2, 400, 512)],
+    )
+    monkeypatch.setattr(diagnostics, "_cuda_probe", lambda: (True, "CUDA ready"))
+    result = runner.invoke(diagnostics.doctor, ["--local", "--require-cuda"])
+    assert result.exit_code == 0 and "cuda:1 (400/512 MiB free)" in result.output

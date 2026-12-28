@@ -7,6 +7,7 @@ import json
 import logging
 import time
 from contextlib import aclosing, asynccontextmanager
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, AsyncGenerator, AsyncIterator, Callable
 
@@ -85,7 +86,8 @@ class GPUUtilizerServer:
             "scale_down_threshold": scale_down_threshold,
         }
         base = settings or Settings()
-        self.settings = Settings.model_validate(
+        # Preserve the source policy of the launcher's isolated settings.
+        self.settings = type(base).model_validate(
             {
                 **base.model_dump(),
                 **{k: v for k, v in overrides.items() if v is not None},
@@ -109,7 +111,7 @@ class GPUUtilizerServer:
         """Return historical GPU samples and model events."""
         return await self.operations.history(hours)
 
-    async def startup(self) -> None:
+    async def startup(self, *, local_device: str | None = None) -> None:
         """Connect the queue and start the configured execution services."""
         if self.is_running:
             return
@@ -129,6 +131,9 @@ class GPUUtilizerServer:
         self.queue_manager = QueueManager(**cfg.queue_options())
         try:
             await self.queue_manager.connect()
+            runtime = cfg.worker_options()
+            if local_device is not None:
+                runtime["local_device"] = local_device
             self.scheduler = GPUScheduler(
                 queue_manager=self.queue_manager,
                 gpu_ids=cfg.gpu_ids,
@@ -145,7 +150,7 @@ class GPUUtilizerServer:
                 agent_id=cfg.agent_id,
                 api_only=cfg.api_only,
                 handler_modules=cfg.handler_modules,
-                runtime_config=cfg.worker_options(),
+                runtime_config=runtime,
             )
             await self.scheduler.start()
             self.worker_pool = self.scheduler.worker_pool
@@ -558,5 +563,16 @@ def _register_admin(
         return {"workers": len(pool.workers)}
 
 
-server = GPUUtilizerServer()
-app = create_app(server_instance=server)
+@cache
+def _default_app() -> FastAPI:
+    """Read deployment settings only when the default ASGI app is requested."""
+    return create_app()
+
+
+def __getattr__(name: str) -> FastAPI | GPUUtilizerServer:
+    """Expose the shared server and app without loading .env for embedded callers."""
+    if name == "app":
+        return _default_app()
+    if name == "server":
+        return _default_app().state.server
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

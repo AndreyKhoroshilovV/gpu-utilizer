@@ -8,7 +8,7 @@
 |---|---|
 | quality | Ruff checks code, imports and formatting on Python 3.11. ty checks types and treats warnings as failures. See the [local commands](../README.md#development). |
 | test | Ubuntu installs dependencies from `uv.lock` on Python 3.11, 3.12, 3.13 and 3.14. Tests without the `gpu` marker use a local Redis 8 service. This includes HTTP and gRPC tests. Python 3.11 also checks a 90% line coverage threshold. |
-| wheel | Build a wheel from the source distribution. Verify version, tag, license, both CLI entry points and dashboard files in a clean environment. The [installed package test](../scripts/release_smoke.py) creates a project, checks rejection without a key, issues a temporary key, runs gRPC and HTTP jobs against Redis 7 and checks rejection after revocation. The `distributions` artifact contains the source archive, wheel and `SHA256SUMS`. |
+| wheel | Build a wheel from the source distribution. Verify version, tag, license, both CLI entry points and dashboard files in a clean environment. Run the local queue example, dependency report and local diagnostics without a server. The [installed package test](../scripts/release_smoke.py) creates a project, checks rejection without a key, issues a temporary key, runs gRPC and HTTP jobs against Redis 7 and checks rejection after revocation. The `distributions` artifact contains the source archive, wheel and `SHA256SUMS`. |
 | image | Build `api`, `cuda12`, `pytorch` and `dev`. Check the CLI and write access to the artifact directory in each image. For `api` and `dev` also check HTTP, gRPC and rejection of unauthenticated submissions. |
 
 CI does not publish packages or images. A CUDA image build on a CPU runner checks packaging. GPU execution has a separate test.
@@ -37,9 +37,9 @@ Use `-rs` to show skip reasons. A single RTX 3070 covered CUDA Graphs, parallel 
 
 ## Code coverage
 
-The test and coverage badges report a local run on December 28, 2026 on Windows with CPython 3.11.14, Redis 8.12.2 and an RTX 3070. Of 502 tests, 501 passed and one required a second GPU.
+The test and coverage badges report a local run on December 28, 2026 on Windows with CPython 3.11.14, Redis 8.12.2 and an RTX 3070. Of 609 tests, 608 passed and one required a second GPU.
 
-Coverage.py 7.18.1 recorded 8,458 of 9,055 executable Python lines in `gpu_utilizer` (**93.4%**). This includes child processes and excludes the generated `jobs_pb2.py` and `jobs_pb2_grpc.py` files.
+Coverage.py 7.18.1 recorded 9,566 of 10,180 executable Python lines in `gpu_utilizer` (**94.0%**). This includes child processes and excludes the generated `jobs_pb2.py` and `jobs_pb2_grpc.py` files.
 
 For a full CUDA run, set the variables above and replace the final pytest command with this block. For CPU coverage, omit `--extra pytorch`, keep the test Redis connection and add `-m "not gpu"` after `pytest`. Tests of the built-in handlers use NumPy to exercise array operations on CPU. Verifying CuPy on GPU requires a separate run.
 

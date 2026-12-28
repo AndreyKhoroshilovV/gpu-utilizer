@@ -112,6 +112,10 @@ jobs:
           smoke/bin/gpu-util --version
           smoke/bin/gpu-util --help
           smoke/bin/gpu-utilizer --help
+          smoke/bin/gpu-util deps --json
+          smoke/bin/gpu-util doctor --local --json
+          output=$(smoke/bin/python -I "$GITHUB_WORKSPACE/examples/zero_config.py")
+          test "$output" = $'49\n[1, 4, 9, 16]'
       - name: Check wheel metadata, assets and release tag
         id: metadata
         run: |

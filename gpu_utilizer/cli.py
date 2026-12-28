@@ -18,7 +18,9 @@ from . import __version__
 from .api.client import DEFAULT_URL, GPUUtilizer
 from .api.permissions import CLIENT_SCOPES, SUBMIT
 from .config.settings import get_settings
+from .dependencies import deps
 from .diagnostics import benchmark, doctor
+from .launcher import run
 from .models.task import GPUTask, Priority
 from .starter import demo, init
 
@@ -71,6 +73,8 @@ def main(debug: bool = False, log_level: str | None = None) -> None:
         "doctor",
         "init",
         "benchmark",
+        "deps",
+        "run",
     }:
         return
     cfg = get_settings()
@@ -81,6 +85,8 @@ def main(debug: bool = False, log_level: str | None = None) -> None:
 
 
 main.add_command(doctor)
+main.add_command(deps)
+main.add_command(run)
 main.add_command(benchmark)
 main.add_command(init)
 main.add_command(demo)

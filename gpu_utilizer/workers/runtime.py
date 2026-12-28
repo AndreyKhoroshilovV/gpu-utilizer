@@ -17,7 +17,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Sequence
 
 from ..artifacts import ArtifactStore
-from ..config.settings import get_settings
+from ..config.settings import Settings, get_settings
 from ..handlers import Checkpoint, TaskContext, get_handler, middleware_for
 from ..memory.cuda_graphs import MIB, capture_lock
 from ..memory.residency import ModelManager, model_sizes
@@ -241,7 +241,11 @@ class Runtime:
         self.compute_streams: list[Any] = []
         self.progress_callback: Callable[[str, float], None] | None = None
         self._progress_lock = Lock()
-        settings = get_settings()
+        settings = (
+            Settings.model_construct()
+            if "local_device" in runtime_config
+            else get_settings()
+        )
         self.models = ModelManager(
             runtime_config.get("model_cache_mb", settings.model_cache_mb),
             cpu_budget_mb=runtime_config.get(

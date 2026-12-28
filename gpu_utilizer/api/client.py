@@ -8,7 +8,7 @@ import os
 import re
 import time
 from contextlib import aclosing, closing, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import update_wrapper
 from typing import Any, AsyncGenerator, Callable, Iterable, Iterator, TypeVar, cast
@@ -1158,10 +1158,11 @@ class HandlerSubmission:
     name: str
     defaults: dict
     client: GPUUtilizer | None = None
+    key_for_input: Callable[[Any], str] | None = None
 
     def using(self, client: GPUUtilizer) -> HandlerSubmission:
         """Bind this handler to a client without mutating its defaults."""
-        return HandlerSubmission(self.name, self.defaults, client)
+        return replace(self, client=client)
 
     def __rshift__(self, other: Any) -> Pipeline:
         return Pipeline((self,)).__rshift__(other)
@@ -1185,18 +1186,31 @@ class HandlerSubmission:
             ]
         return GPUTask(**settings)
 
+    def _input_task(self, options: dict, value: Any) -> GPUTask:
+        task = self.build_task(options)
+        if (
+            self.key_for_input is not None
+            and task.allow_batching
+            and task.max_batch_size > 1
+            and task.batch_key is None
+        ):
+            task.batch_key = self.key_for_input(value)
+        return task
+
     def delay(self, input_data: Any = None, **options: Any) -> Job:
         """Enqueue the handler and return immediately with a job handle."""
         with nullcontext(self.client) if self.client else GPUUtilizer() as client:
             return Job(
-                client.submit_sync(self.build_task(options), input_data), self.client
+                client.submit_sync(self._input_task(options, input_data), input_data),
+                self.client,
             )
 
     async def adelay(self, input_data: Any = None, **options: Any) -> Job:
         """Submit the handler using the asynchronous transport."""
         async with nullcontext(self.client) if self.client else GPUUtilizer() as client:
             return Job(
-                await client.submit(self.build_task(options), input_data), self.client
+                await client.submit(self._input_task(options, input_data), input_data),
+                self.client,
             )
 
     def perform_in(self, seconds: float, input_data: Any = None, **options: Any) -> Job:
@@ -1222,14 +1236,15 @@ class HandlerSubmission:
             scope.extend([options.get("queue", "default"), key])
             group = str(uuid5(NAMESPACE_URL, json.dumps(scope)) if key else uuid4())
         tasks = [
-            self.build_task(
+            self._input_task(
                 {
                     **options,
                     "group_id": group,
                     "idempotency_key": f"{key}:{index}" if key else None,
-                }
+                },
+                value,
             )
-            for index in range(len(data))
+            for index, value in enumerate(data)
         ]
         with nullcontext(self.client) if self.client else GPUUtilizer() as client:
             ids = client.submit_batch_sync(tasks, data)
