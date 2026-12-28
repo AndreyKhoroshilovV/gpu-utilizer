@@ -1,0 +1,142 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_pypi:
+        description: Publish an existing GitHub release to PyPI (select its tag)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: inputs.publish_pypi != true
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    needs: checks
+    if: >-
+      github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
+      github.event.created &&
+      vars.ENABLE_RELEASE_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [api, cuda12, pytorch]
+    env:
+      VERSION: ${{ needs.checks.outputs.version }}
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build a versioned Linux image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION-$VARIANT"
+          docker build --build-arg VARIANT="$VARIANT" --tag "$image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" .
+          docker run --rm "$image" python -c 'import sys, gpu_utilizer; assert gpu_utilizer.__version__ == sys.argv[1]' "$VERSION"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Push to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+
+  pypi:
+    needs: github
+    if: >-
+      !cancelled() &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref_name, 'v') &&
+      vars.ENABLE_RELEASE_PUBLISH == 'true' &&
+      ((github.event_name == 'push' && needs.github.result == 'success' && vars.ENABLE_PYPI_PUBLISH == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_pypi))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify the archives attached to the published tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
+          wheel="gpu_utilizer-$version-py3-none-any.whl"
+          sdist="gpu_utilizer-$version.tar.gz"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --dir dist --pattern "$wheel" --pattern "$sdist" --pattern SHA256SUMS
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          mkdir upload
+          cp "dist/$wheel" "dist/$sdist" upload/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: upload/
+
+  github:
+    needs: checks
+    if: >-
+      github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
+      github.event.created &&
+      vars.ENABLE_RELEASE_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist
+      - name: Attach the wheel, source distribution and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.checks.outputs.version }}
+          PRERELEASE: ${{ needs.checks.outputs.prerelease }}
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/gpu_utilizer-$VERSION-py3-none-any.whl"
+          cat > notes.md <<EOF
+          GPU Utilizer is a Redis-backed Python job queue for NVIDIA GPUs. Workers batch compatible requests, keep models in VRAM and expose jobs over gRPC and HTTP.
+
+          **Install the beta** with Python 3.11+ and use Redis 7+ for the queue.
+
+          ~~~shell
+          python -m pip install "$url"
+          ~~~
+
+          ~~~shell
+          uv add "$url"
+          ~~~
+
+          Run \`gpu-util doctor\` to check your setup. The dashboard and API require credentials by default.
+
+          [Quick start]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_REF_NAME#quick-start) · [Testing limits]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_REF_NAME#what-remains-untested) · [Русский]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.ru.md)
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "GPU Utilizer $VERSION" \
+            --notes-file notes.md \
+            --prerelease="$PRERELEASE" *.whl *.tar.gz SHA256SUMS

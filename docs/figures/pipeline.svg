@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="132" viewBox="0 0 920 132" role="img" aria-labelledby="title description">
+  <title id="title">square → sum_range → square</title>
+  <desc id="description">3² = 9, 0 + 1 + … + 8 = 36, 36² = 1296.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="920" height="132" rx="18" fill="var(--bg)"/>
+  <path d="M96 66h194m-7-7 7 7-7 7" stroke="var(--muted)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="193" y="43" font-size="21" fill="var(--blue)" font-weight="650" text-anchor="middle" class="code">square</text>
+  <text x="193" y="101" font-size="21" fill="var(--ink)" font-weight="600" text-anchor="middle">3²</text>
+  <path d="M376 66h194m-7-7 7 7-7 7" stroke="var(--muted)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="473" y="43" font-size="21" fill="var(--violet)" font-weight="650" text-anchor="middle" class="code">sum_range</text>
+  <text x="473" y="101" font-size="21" fill="var(--ink)" font-weight="600" text-anchor="middle">0 + … + 8</text>
+  <path d="M656 66h140m-7-7 7 7-7 7" stroke="var(--muted)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="726" y="43" font-size="21" fill="var(--mint)" font-weight="650" text-anchor="middle" class="code">square</text>
+  <text x="726" y="101" font-size="21" fill="var(--ink)" font-weight="600" text-anchor="middle">36²</text>
+  <rect x="21" y="36" width="64" height="60" rx="14" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="53" y="75" font-size="27" fill="var(--ink)" font-weight="730" text-anchor="middle">3</text>
+  <rect x="301" y="36" width="64" height="60" rx="14" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="333" y="75" font-size="27" fill="var(--ink)" font-weight="730" text-anchor="middle">9</text>
+  <rect x="581" y="36" width="64" height="60" rx="14" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="613" y="75" font-size="27" fill="var(--ink)" font-weight="730" text-anchor="middle">36</text>
+  <rect x="809" y="36" width="92" height="60" rx="14" fill="var(--wash)" stroke="var(--edge)"/>
+  <text x="855" y="75" font-size="27" fill="var(--mint)" font-weight="730" text-anchor="middle">1296</text>
+</svg>

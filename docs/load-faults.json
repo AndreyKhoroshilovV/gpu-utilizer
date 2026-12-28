@@ -1,0 +1,49 @@
+{
+  "scenario": "faults",
+  "workers": 1,
+  "python": "3.11.14",
+  "startup_s": 0.621,
+  "recovery": {
+    "oom": {
+      "retries": 1,
+      "elapsed_s": 0.094,
+      "states": [
+        "queued",
+        "running",
+        "retrying",
+        "queued",
+        "running",
+        "completed"
+      ]
+    },
+    "crash": {
+      "retries": 1,
+      "elapsed_s": 0.719,
+      "states": [
+        "queued",
+        "running",
+        "retrying",
+        "queued",
+        "running",
+        "completed"
+      ]
+    },
+    "redis": {
+      "checkpoint": "manual SAVE",
+      "pending_restored": true,
+      "elapsed_s": 1.884
+    }
+  },
+  "metrics": {
+    "cpu_prepare_seconds": 2.9e-05,
+    "cpu_finalize_seconds": 6.3e-05,
+    "transfer_seconds": 0,
+    "gpu_seconds": 0,
+    "pinned_pool_hits": 0,
+    "pinned_pool_misses": 0,
+    "model_loads": 0,
+    "model_cache_hits": 0,
+    "oom_count": 1,
+    "process_restarts": 1
+  }
+}

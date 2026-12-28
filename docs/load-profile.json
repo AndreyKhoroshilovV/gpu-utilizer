@@ -1,0 +1,1215 @@
+{
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 3070",
+    "python": "3.11.14",
+    "torch": "2.16.0+cu132",
+    "os": "Windows",
+    "driver": "610.88",
+    "redis": "8.12.2 on loopback"
+  },
+  "workload": {
+    "scenario": "stream",
+    "page": 64,
+    "window": 8,
+    "rate_target": 0,
+    "precision": "fp16",
+    "input": "seed",
+    "adaptive": false
+  },
+  "runs": [
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 1,
+      "cpu_threads": null,
+      "thread_setting": "inherited",
+      "seconds_target": 15.0,
+      "jobs": 4672,
+      "seconds": 16.6713,
+      "jobs_per_s": 280.24,
+      "p50_ms": 1708,
+      "p95_ms": 1853,
+      "p99_ms": 1912,
+      "gpu_mean_pct": 30.69,
+      "vram_peak_mib": 2153,
+      "jobs_by_batch_size": {
+        "16": 4672
+      }
+    },
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 1,
+      "cpu_threads": 1,
+      "thread_setting": "environment",
+      "seconds_target": 15.0,
+      "jobs": 7232,
+      "seconds": 15.9358,
+      "jobs_per_s": 453.82,
+      "p50_ms": 1042,
+      "p95_ms": 1137,
+      "p99_ms": 1199,
+      "gpu_mean_pct": 31.97,
+      "vram_peak_mib": 2138,
+      "jobs_by_batch_size": {
+        "16": 7232
+      }
+    },
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 3,
+      "cpu_threads": null,
+      "thread_setting": "inherited",
+      "seconds_target": 15.0,
+      "jobs": 9280,
+      "seconds": 15.654,
+      "jobs_per_s": 592.82,
+      "p50_ms": 765,
+      "p95_ms": 953,
+      "p99_ms": 1090,
+      "gpu_mean_pct": 34.51,
+      "vram_peak_mib": 2698,
+      "jobs_by_batch_size": {
+        "16": 2256,
+        "9": 1602,
+        "15": 4740,
+        "10": 400,
+        "11": 275,
+        "7": 7
+      }
+    },
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 3,
+      "cpu_threads": 1,
+      "thread_setting": "environment",
+      "seconds_target": 15.0,
+      "jobs": 14528,
+      "seconds": 15.454,
+      "jobs_per_s": 940.08,
+      "p50_ms": 490,
+      "p95_ms": 540,
+      "p99_ms": 572,
+      "gpu_mean_pct": 44.65,
+      "vram_peak_mib": 2685,
+      "jobs_by_batch_size": {
+        "16": 1488,
+        "10": 900,
+        "15": 9345,
+        "9": 27,
+        "11": 2761,
+        "7": 7
+      }
+    },
+    {
+      "models": [
+        "resnet18",
+        "superres",
+        "whisper"
+      ],
+      "workers": 3,
+      "cpu_threads": null,
+      "thread_setting": "inherited",
+      "seconds_target": 15.0,
+      "jobs": 8704,
+      "seconds": 15.8028,
+      "jobs_per_s": 550.79,
+      "p50_ms": 791,
+      "p95_ms": 943,
+      "p99_ms": 1146,
+      "gpu_mean_pct": 61.66,
+      "vram_peak_mib": 3371,
+      "jobs_by_batch_size": {
+        "16": 1440,
+        "9": 18,
+        "7": 175,
+        "14": 448,
+        "5": 730,
+        "15": 3960,
+        "6": 432,
+        "4": 320,
+        "3": 186,
+        "13": 351,
+        "12": 300,
+        "8": 344
+      }
+    },
+    {
+      "models": [
+        "resnet18",
+        "superres",
+        "whisper"
+      ],
+      "workers": 3,
+      "cpu_threads": 1,
+      "thread_setting": "environment",
+      "seconds_target": 15.0,
+      "jobs": 12032,
+      "seconds": 15.5899,
+      "jobs_per_s": 771.78,
+      "p50_ms": 570,
+      "p95_ms": 661,
+      "p99_ms": 742,
+      "gpu_mean_pct": 72.73,
+      "vram_peak_mib": 3219,
+      "jobs_by_batch_size": {
+        "16": 2128,
+        "9": 351,
+        "5": 365,
+        "15": 4980,
+        "6": 696,
+        "7": 1337,
+        "14": 644,
+        "8": 408,
+        "13": 949,
+        "10": 60,
+        "11": 11,
+        "12": 84,
+        "4": 16,
+        "3": 3
+      }
+    },
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 1,
+      "cpu_threads": null,
+      "thread_setting": "inherited",
+      "seconds_target": 16.0,
+      "jobs": 4864,
+      "seconds": 17.5705,
+      "jobs_per_s": 276.83,
+      "p50_ms": 1706,
+      "p95_ms": 2028,
+      "p99_ms": 2110,
+      "gpu_mean_pct": 26.51,
+      "vram_peak_mib": 2163,
+      "jobs_by_batch_size": {
+        "16": 4864
+      },
+      "profile": {
+        "jobs": 4864,
+        "percentile_window": 8192,
+        "batch_ms": {
+          "roundtrip": {
+            "count": 304,
+            "mean": 41.5986,
+            "p50": 38.9571,
+            "p95": 56.0935
+          },
+          "ipc_request": {
+            "count": 304,
+            "mean": 1.1712,
+            "p50": 1.2153,
+            "p95": 1.4601
+          },
+          "ipc_response": {
+            "count": 304,
+            "mean": 0.5466,
+            "p50": 0.5262,
+            "p95": 0.9052
+          },
+          "child": {
+            "count": 304,
+            "mean": 39.8808,
+            "p50": 37.3042,
+            "p95": 54.2986
+          },
+          "cuda_batch_span": {
+            "count": 304,
+            "mean": 23.2581,
+            "p50": 22.1191,
+            "p95": 28.5344
+          },
+          "cpu_prepare": {
+            "count": 304,
+            "mean": 28.6716,
+            "p50": 26.4077,
+            "p95": 40.1848
+          },
+          "cpu_staging": {
+            "count": 304,
+            "mean": 3.081,
+            "p50": 0.8099,
+            "p95": 12.4368
+          },
+          "cpu_finalize": {
+            "count": 304,
+            "mean": 0.1727,
+            "p50": 0.1577,
+            "p95": 0.2299
+          },
+          "transfer": {
+            "count": 304,
+            "mean": 0.9973,
+            "p50": 0.9492,
+            "p95": 1.187
+          },
+          "gpu": {
+            "count": 304,
+            "mean": 16.7655,
+            "p50": 16.3299,
+            "p95": 20.1983
+          },
+          "redispatch_gap": {
+            "count": 303,
+            "mean": 15.8221,
+            "p50": 14.1494,
+            "p95": 28.7742
+          },
+          "cuda_batch_gap": {
+            "count": 303,
+            "mean": 34.1592,
+            "p50": 31.1579,
+            "p95": 47.5037
+          }
+        },
+        "queue_ms": {
+          "peek": {
+            "count": 291,
+            "mean": 4.126,
+            "p50": 3.4571,
+            "p95": 7.1955
+          },
+          "submit": {
+            "count": 76,
+            "mean": 20.6649,
+            "p50": 15.2979,
+            "p95": 67.6341
+          },
+          "claim": {
+            "count": 304,
+            "mean": 6.7681,
+            "p50": 4.9624,
+            "p95": 17.4313
+          },
+          "commit": {
+            "count": 304,
+            "mean": 5.6643,
+            "p50": 5.4173,
+            "p95": 7.052
+          },
+          "read": {
+            "count": 76,
+            "mean": 15.9206,
+            "p50": 15.0853,
+            "p95": 24.8557
+          }
+        }
+      },
+      "evalsha_usec_per_call": 297.77
+    },
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 1,
+      "cpu_threads": 1,
+      "thread_setting": "worker",
+      "seconds_target": 16.0,
+      "jobs": 7552,
+      "seconds": 17.122,
+      "jobs_per_s": 441.07,
+      "p50_ms": 1079,
+      "p95_ms": 1193,
+      "p99_ms": 1227,
+      "gpu_mean_pct": 34.16,
+      "vram_peak_mib": 2104,
+      "jobs_by_batch_size": {
+        "16": 7552
+      },
+      "profile": {
+        "jobs": 7552,
+        "percentile_window": 8192,
+        "batch_ms": {
+          "roundtrip": {
+            "count": 472,
+            "mean": 25.9277,
+            "p50": 25.4582,
+            "p95": 29.6562
+          },
+          "ipc_request": {
+            "count": 472,
+            "mean": 1.0314,
+            "p50": 0.8821,
+            "p95": 1.1019
+          },
+          "ipc_response": {
+            "count": 472,
+            "mean": 0.6451,
+            "p50": 0.4829,
+            "p95": 0.9424
+          },
+          "child": {
+            "count": 472,
+            "mean": 24.2512,
+            "p50": 24.0564,
+            "p95": 27.3888
+          },
+          "cuda_batch_span": {
+            "count": 472,
+            "mean": 14.078,
+            "p50": 13.799,
+            "p95": 16.4523
+          },
+          "cpu_prepare": {
+            "count": 472,
+            "mean": 16.1732,
+            "p50": 16.1216,
+            "p95": 18.2851
+          },
+          "cpu_staging": {
+            "count": 472,
+            "mean": 0.6448,
+            "p50": 0.6255,
+            "p95": 0.8003
+          },
+          "cpu_finalize": {
+            "count": 472,
+            "mean": 0.1327,
+            "p50": 0.1309,
+            "p95": 0.1579
+          },
+          "transfer": {
+            "count": 472,
+            "mean": 0.9237,
+            "p50": 0.9104,
+            "p95": 1.0042
+          },
+          "gpu": {
+            "count": 472,
+            "mean": 11.7995,
+            "p50": 11.356,
+            "p95": 15.1009
+          },
+          "redispatch_gap": {
+            "count": 471,
+            "mean": 10.1156,
+            "p50": 9.5067,
+            "p95": 12.5141
+          },
+          "cuda_batch_gap": {
+            "count": 471,
+            "mean": 21.9621,
+            "p50": 21.3081,
+            "p95": 29.3489
+          }
+        },
+        "queue_ms": {
+          "peek": {
+            "count": 289,
+            "mean": 3.0416,
+            "p50": 2.4792,
+            "p95": 4.4201
+          },
+          "submit": {
+            "count": 118,
+            "mean": 13.1641,
+            "p50": 9.6256,
+            "p95": 55.6647
+          },
+          "claim": {
+            "count": 472,
+            "mean": 3.7288,
+            "p50": 3.5345,
+            "p95": 4.1879
+          },
+          "commit": {
+            "count": 472,
+            "mean": 4.0602,
+            "p50": 3.9326,
+            "p95": 4.5659
+          },
+          "read": {
+            "count": 118,
+            "mean": 11.9111,
+            "p50": 10.7859,
+            "p95": 25.7647
+          }
+        }
+      },
+      "evalsha_usec_per_call": 193.69
+    },
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 3,
+      "cpu_threads": 1,
+      "thread_setting": "worker",
+      "seconds_target": 16.0,
+      "jobs": 14272,
+      "seconds": 16.5794,
+      "jobs_per_s": 860.83,
+      "p50_ms": 507,
+      "p95_ms": 660,
+      "p99_ms": 684,
+      "gpu_mean_pct": 44.25,
+      "vram_peak_mib": 2685,
+      "jobs_by_batch_size": {
+        "16": 10752,
+        "10": 120,
+        "15": 300,
+        "9": 3087,
+        "13": 13
+      },
+      "profile": {
+        "jobs": 14272,
+        "percentile_window": 8192,
+        "batch_ms": {
+          "roundtrip": {
+            "count": 1048,
+            "mean": 29.7574,
+            "p50": 28.0597,
+            "p95": 43.2618
+          },
+          "ipc_request": {
+            "count": 1048,
+            "mean": 1.265,
+            "p50": 0.9369,
+            "p95": 3.0294
+          },
+          "ipc_response": {
+            "count": 1048,
+            "mean": 2.0439,
+            "p50": 0.6686,
+            "p95": 9.2296
+          },
+          "child": {
+            "count": 1048,
+            "mean": 26.4485,
+            "p50": 24.6876,
+            "p95": 37.5288
+          },
+          "cuda_batch_span": {
+            "count": 1048,
+            "mean": 15.8251,
+            "p50": 14.6848,
+            "p95": 24.2484
+          },
+          "cpu_prepare": {
+            "count": 1048,
+            "mean": 15.4361,
+            "p50": 14.9399,
+            "p95": 23.4968
+          },
+          "cpu_staging": {
+            "count": 1048,
+            "mean": 0.6592,
+            "p50": 0.6414,
+            "p95": 0.9733
+          },
+          "cpu_finalize": {
+            "count": 1048,
+            "mean": 0.1324,
+            "p50": 0.1283,
+            "p95": 0.1828
+          },
+          "transfer": {
+            "count": 1048,
+            "mean": 0.8407,
+            "p50": 0.893,
+            "p95": 1.0356
+          },
+          "gpu": {
+            "count": 1048,
+            "mean": 13.4267,
+            "p50": 12.6906,
+            "p95": 20.0242
+          },
+          "redispatch_gap": {
+            "count": 1045,
+            "mean": 17.2685,
+            "p50": 14.7935,
+            "p95": 33.285
+          },
+          "cuda_batch_gap": {
+            "count": 1045,
+            "mean": 31.1831,
+            "p50": 29.4296,
+            "p95": 50.3794
+          }
+        },
+        "queue_ms": {
+          "peek": {
+            "count": 490,
+            "mean": 5.9681,
+            "p50": 3.8349,
+            "p95": 15.7853
+          },
+          "submit": {
+            "count": 223,
+            "mean": 14.3484,
+            "p50": 12.6726,
+            "p95": 19.7409
+          },
+          "claim": {
+            "count": 1048,
+            "mean": 5.9808,
+            "p50": 4.2733,
+            "p95": 14.8065
+          },
+          "commit": {
+            "count": 1048,
+            "mean": 6.5604,
+            "p50": 5.2135,
+            "p95": 14.149
+          },
+          "read": {
+            "count": 223,
+            "mean": 13.3202,
+            "p50": 12.582,
+            "p95": 18.8477
+          }
+        }
+      },
+      "evalsha_usec_per_call": 217.77
+    },
+    {
+      "models": [
+        "resnet18"
+      ],
+      "workers": 3,
+      "cpu_threads": null,
+      "thread_setting": "inherited",
+      "seconds_target": 16.0,
+      "jobs": 11008,
+      "seconds": 16.6361,
+      "jobs_per_s": 661.69,
+      "p50_ms": 700,
+      "p95_ms": 774,
+      "p99_ms": 815,
+      "gpu_mean_pct": 35.34,
+      "vram_peak_mib": 2682,
+      "jobs_by_batch_size": {
+        "16": 8368,
+        "10": 90,
+        "9": 2547,
+        "3": 3
+      },
+      "profile": {
+        "jobs": 11008,
+        "percentile_window": 8192,
+        "batch_ms": {
+          "roundtrip": {
+            "count": 816,
+            "mean": 38.2729,
+            "p50": 36.9051,
+            "p95": 53.9066
+          },
+          "ipc_request": {
+            "count": 816,
+            "mean": 1.1242,
+            "p50": 0.8854,
+            "p95": 1.694
+          },
+          "ipc_response": {
+            "count": 816,
+            "mean": 1.695,
+            "p50": 0.4005,
+            "p95": 9.863
+          },
+          "child": {
+            "count": 816,
+            "mean": 35.4537,
+            "p50": 34.8011,
+            "p95": 49.3118
+          },
+          "cuda_batch_span": {
+            "count": 816,
+            "mean": 20.5273,
+            "p50": 20.0702,
+            "p95": 34.2153
+          },
+          "cpu_prepare": {
+            "count": 816,
+            "mean": 23.7575,
+            "p50": 25.3622,
+            "p95": 38.4056
+          },
+          "cpu_staging": {
+            "count": 816,
+            "mean": 1.477,
+            "p50": 1.052,
+            "p95": 3.3675
+          },
+          "cpu_finalize": {
+            "count": 816,
+            "mean": 0.1706,
+            "p50": 0.1651,
+            "p95": 0.2136
+          },
+          "transfer": {
+            "count": 816,
+            "mean": 0.8679,
+            "p50": 0.9149,
+            "p95": 1.0717
+          },
+          "gpu": {
+            "count": 816,
+            "mean": 14.8203,
+            "p50": 14.3143,
+            "p95": 17.6455
+          },
+          "redispatch_gap": {
+            "count": 813,
+            "mean": 22.3743,
+            "p50": 19.0786,
+            "p95": 45.6787
+          },
+          "cuda_batch_gap": {
+            "count": 813,
+            "mean": 40.1167,
+            "p50": 37.2908,
+            "p95": 63.5857
+          }
+        },
+        "queue_ms": {
+          "peek": {
+            "count": 388,
+            "mean": 7.4357,
+            "p50": 3.9952,
+            "p95": 19.1964
+          },
+          "submit": {
+            "count": 172,
+            "mean": 19.99,
+            "p50": 16.0935,
+            "p95": 38.1724
+          },
+          "claim": {
+            "count": 816,
+            "mean": 7.7345,
+            "p50": 5.0337,
+            "p95": 19.021
+          },
+          "commit": {
+            "count": 816,
+            "mean": 8.8374,
+            "p50": 6.2989,
+            "p95": 21.6204
+          },
+          "read": {
+            "count": 172,
+            "mean": 17.0391,
+            "p50": 15.6137,
+            "p95": 23.451
+          }
+        }
+      },
+      "evalsha_usec_per_call": 318.42
+    },
+    {
+      "models": [
+        "resnet18",
+        "superres",
+        "whisper"
+      ],
+      "workers": 3,
+      "cpu_threads": 1,
+      "thread_setting": "worker",
+      "seconds_target": 16.0,
+      "jobs": 12288,
+      "seconds": 16.6062,
+      "jobs_per_s": 739.97,
+      "p50_ms": 594,
+      "p95_ms": 694,
+      "p99_ms": 783,
+      "gpu_mean_pct": 71.51,
+      "vram_peak_mib": 3254,
+      "jobs_by_batch_size": {
+        "16": 4912,
+        "9": 234,
+        "14": 1862,
+        "11": 165,
+        "4": 384,
+        "6": 870,
+        "15": 1395,
+        "5": 660,
+        "13": 793,
+        "7": 455,
+        "12": 216,
+        "8": 320,
+        "10": 20,
+        "1": 2
+      },
+      "profile": {
+        "jobs": 12288,
+        "percentile_window": 8192,
+        "batch_ms": {
+          "roundtrip": {
+            "count": 1135,
+            "mean": 29.5662,
+            "p50": 25.5077,
+            "p95": 61.3781
+          },
+          "ipc_request": {
+            "count": 1135,
+            "mean": 0.9796,
+            "p50": 0.6955,
+            "p95": 2.118
+          },
+          "ipc_response": {
+            "count": 1135,
+            "mean": 1.7851,
+            "p50": 0.6348,
+            "p95": 7.9989
+          },
+          "child": {
+            "count": 1135,
+            "mean": 26.8015,
+            "p50": 22.4547,
+            "p95": 57.9533
+          },
+          "cuda_batch_span": {
+            "count": 1135,
+            "mean": 18.5451,
+            "p50": 14.9754,
+            "p95": 42.7881
+          },
+          "cpu_prepare": {
+            "count": 1135,
+            "mean": 12.3452,
+            "p50": 8.7391,
+            "p95": 35.0368
+          },
+          "cpu_staging": {
+            "count": 1135,
+            "mean": 2.3542,
+            "p50": 0.5274,
+            "p95": 12.5129
+          },
+          "cpu_finalize": {
+            "count": 1135,
+            "mean": 0.1087,
+            "p50": 0.1214,
+            "p95": 0.1798
+          },
+          "transfer": {
+            "count": 1135,
+            "mean": 0.7252,
+            "p50": 0.5404,
+            "p95": 1.5457
+          },
+          "gpu": {
+            "count": 1135,
+            "mean": 18.0284,
+            "p50": 14.2352,
+            "p95": 41.918
+          },
+          "redispatch_gap": {
+            "count": 1132,
+            "mean": 13.957,
+            "p50": 10.9983,
+            "p95": 31.5784
+          },
+          "cuda_batch_gap": {
+            "count": 1132,
+            "mean": 24.9544,
+            "p50": 23.4964,
+            "p95": 44.1961
+          }
+        },
+        "queue_ms": {
+          "peek": {
+            "count": 478,
+            "mean": 5.3657,
+            "p50": 3.4096,
+            "p95": 13.983
+          },
+          "submit": {
+            "count": 192,
+            "mean": 14.5792,
+            "p50": 11.7199,
+            "p95": 19.8037
+          },
+          "claim": {
+            "count": 1135,
+            "mean": 4.5673,
+            "p50": 3.5037,
+            "p95": 12.9121
+          },
+          "commit": {
+            "count": 1135,
+            "mean": 5.029,
+            "p50": 4.1391,
+            "p95": 11.9006
+          },
+          "read": {
+            "count": 192,
+            "mean": 12.4413,
+            "p50": 11.5034,
+            "p95": 17.3048
+          }
+        }
+      },
+      "evalsha_usec_per_call": 208.01
+    },
+    {
+      "models": [
+        "resnet18",
+        "superres",
+        "whisper"
+      ],
+      "workers": 3,
+      "cpu_threads": null,
+      "thread_setting": "inherited",
+      "seconds_target": 16.0,
+      "jobs": 10624,
+      "seconds": 16.664,
+      "jobs_per_s": 637.54,
+      "p50_ms": 696,
+      "p95_ms": 802,
+      "p99_ms": 872,
+      "gpu_mean_pct": 58.72,
+      "vram_peak_mib": 3209,
+      "jobs_by_batch_size": {
+        "16": 1664,
+        "9": 477,
+        "5": 400,
+        "12": 180,
+        "13": 234,
+        "15": 3105,
+        "6": 798,
+        "4": 120,
+        "11": 11,
+        "14": 2310,
+        "7": 483,
+        "8": 680,
+        "10": 160,
+        "2": 2
+      },
+      "profile": {
+        "jobs": 10624,
+        "percentile_window": 8192,
+        "batch_ms": {
+          "roundtrip": {
+            "count": 977,
+            "mean": 34.8512,
+            "p50": 34.4044,
+            "p95": 67.8204
+          },
+          "ipc_request": {
+            "count": 977,
+            "mean": 0.951,
+            "p50": 0.7922,
+            "p95": 1.4377
+          },
+          "ipc_response": {
+            "count": 977,
+            "mean": 1.97,
+            "p50": 0.3978,
+            "p95": 11.5079
+          },
+          "child": {
+            "count": 977,
+            "mean": 31.9302,
+            "p50": 30.6845,
+            "p95": 64.4496
+          },
+          "cuda_batch_span": {
+            "count": 977,
+            "mean": 19.2806,
+            "p50": 16.7409,
+            "p95": 42.4966
+          },
+          "cpu_prepare": {
+            "count": 977,
+            "mean": 18.7666,
+            "p50": 14.6425,
+            "p95": 43.8253
+          },
+          "cpu_staging": {
+            "count": 977,
+            "mean": 2.2128,
+            "p50": 0.9527,
+            "p95": 8.6956
+          },
+          "cpu_finalize": {
+            "count": 977,
+            "mean": 0.1315,
+            "p50": 0.1382,
+            "p95": 0.2252
+          },
+          "transfer": {
+            "count": 977,
+            "mean": 0.6678,
+            "p50": 0.5272,
+            "p95": 1.3213
+          },
+          "gpu": {
+            "count": 977,
+            "mean": 17.4719,
+            "p50": 14.8968,
+            "p95": 37.5123
+          },
+          "redispatch_gap": {
+            "count": 974,
+            "mean": 15.8946,
+            "p50": 11.6009,
+            "p95": 36.8589
+          },
+          "cuda_batch_gap": {
+            "count": 974,
+            "mean": 31.4501,
+            "p50": 29.5573,
+            "p95": 57.2319
+          }
+        },
+        "queue_ms": {
+          "peek": {
+            "count": 421,
+            "mean": 6.4157,
+            "p50": 3.4541,
+            "p95": 17.874
+          },
+          "submit": {
+            "count": 166,
+            "mean": 17.4104,
+            "p50": 14.1762,
+            "p95": 22.304
+          },
+          "claim": {
+            "count": 977,
+            "mean": 5.233,
+            "p50": 4.0552,
+            "p95": 17.0569
+          },
+          "commit": {
+            "count": 977,
+            "mean": 6.0268,
+            "p50": 4.6301,
+            "p95": 14.9106
+          },
+          "read": {
+            "count": 166,
+            "mean": 14.8898,
+            "p50": 14.8423,
+            "p95": 18.2315
+          }
+        }
+      },
+      "evalsha_usec_per_call": 256.42
+    },
+    {
+      "models": [
+        "resnet18",
+        "superres",
+        "whisper"
+      ],
+      "workers": 4,
+      "cpu_threads": 1,
+      "thread_setting": "worker",
+      "seconds_target": 16.0,
+      "jobs": 9024,
+      "seconds": 16.5425,
+      "jobs_per_s": 545.51,
+      "p50_ms": 529,
+      "p95_ms": 987,
+      "p99_ms": 1142,
+      "gpu_mean_pct": 48.63,
+      "vram_peak_mib": 3852,
+      "jobs_by_batch_size": {
+        "16": 8496,
+        "7": 14,
+        "5": 70,
+        "4": 8,
+        "12": 72,
+        "15": 360,
+        "1": 4
+      },
+      "profile": {
+        "jobs": 9024,
+        "percentile_window": 8192,
+        "batch_ms": {
+          "roundtrip": {
+            "count": 583,
+            "mean": 34.87,
+            "p50": 29.2101,
+            "p95": 63.1053
+          },
+          "ipc_request": {
+            "count": 583,
+            "mean": 1.9481,
+            "p50": 1.1057,
+            "p95": 7.2596
+          },
+          "ipc_response": {
+            "count": 583,
+            "mean": 4.3977,
+            "p50": 3.1789,
+            "p95": 12.3871
+          },
+          "child": {
+            "count": 583,
+            "mean": 28.5242,
+            "p50": 23.1529,
+            "p95": 56.4003
+          },
+          "cuda_batch_span": {
+            "count": 583,
+            "mean": 19.852,
+            "p50": 15.2309,
+            "p95": 41.2795
+          },
+          "cpu_prepare": {
+            "count": 583,
+            "mean": 14.317,
+            "p50": 15.0025,
+            "p95": 25.7547
+          },
+          "cpu_staging": {
+            "count": 583,
+            "mean": 0.8231,
+            "p50": 0.6485,
+            "p95": 1.4393
+          },
+          "cpu_finalize": {
+            "count": 583,
+            "mean": 0.1303,
+            "p50": 0.1291,
+            "p95": 0.1644
+          },
+          "transfer": {
+            "count": 583,
+            "mean": 0.9499,
+            "p50": 0.9042,
+            "p95": 1.5748
+          },
+          "gpu": {
+            "count": 583,
+            "mean": 18.7208,
+            "p50": 13.4158,
+            "p95": 40.2526
+          },
+          "redispatch_gap": {
+            "count": 579,
+            "mean": 77.9532,
+            "p50": 78.7604,
+            "p95": 118.5251
+          },
+          "cuda_batch_gap": {
+            "count": 579,
+            "mean": 92.9862,
+            "p50": 93.606,
+            "p95": 136.7983
+          }
+        },
+        "queue_ms": {
+          "peek": {
+            "count": 1447,
+            "mean": 3.5578,
+            "p50": 2.6962,
+            "p95": 10.019
+          },
+          "submit": {
+            "count": 141,
+            "mean": 18.5612,
+            "p50": 15.0022,
+            "p95": 45.0118
+          },
+          "claim": {
+            "count": 583,
+            "mean": 5.4758,
+            "p50": 3.7404,
+            "p95": 14.3199
+          },
+          "commit": {
+            "count": 583,
+            "mean": 7.6915,
+            "p50": 6.7357,
+            "p95": 15.3481
+          },
+          "read": {
+            "count": 141,
+            "mean": 16.3006,
+            "p50": 13.6951,
+            "p95": 29.2403
+          }
+        }
+      },
+      "evalsha_usec_per_call": 211.49
+    }
+  ],
+  "cuda_trace_runs": [
+    {
+      "models": [
+        "resnet18",
+        "superres",
+        "whisper"
+      ],
+      "workers": 3,
+      "cpu_threads": null,
+      "thread_setting": "inherited",
+      "seconds_target": 15.0,
+      "cuda_trace": {
+        "workers": 3,
+        "trace_window_s": 5.5646,
+        "kernel": {
+          "events": 39838,
+          "coverage_pct": 42.26,
+          "gap_ge_1ms_count": 238,
+          "gap_ge_1ms_pct": 46.21,
+          "max_gap_ms": 109.244
+        },
+        "gpu_memcpy": {
+          "events": 857,
+          "coverage_pct": 2.12,
+          "gap_ge_1ms_count": 695,
+          "gap_ge_1ms_pct": 96.72,
+          "max_gap_ms": 108.069
+        },
+        "all": {
+          "events": 41437,
+          "coverage_pct": 43.86,
+          "gap_ge_1ms_count": 241,
+          "gap_ge_1ms_pct": 42.95,
+          "max_gap_ms": 108.069
+        }
+      }
+    },
+    {
+      "models": [
+        "resnet18",
+        "superres",
+        "whisper"
+      ],
+      "workers": 3,
+      "cpu_threads": 1,
+      "thread_setting": "worker",
+      "seconds_target": 15.0,
+      "cuda_trace": {
+        "workers": 3,
+        "trace_window_s": 3.7589,
+        "kernel": {
+          "events": 42434,
+          "coverage_pct": 67.59,
+          "gap_ge_1ms_count": 120,
+          "gap_ge_1ms_pct": 25.47,
+          "max_gap_ms": 29.476
+        },
+        "gpu_memcpy": {
+          "events": 875,
+          "coverage_pct": 3.42,
+          "gap_ge_1ms_count": 648,
+          "gap_ge_1ms_pct": 94.13,
+          "max_gap_ms": 28.71
+        },
+        "all": {
+          "events": 44084,
+          "coverage_pct": 69.4,
+          "gap_ge_1ms_count": 92,
+          "gap_ge_1ms_pct": 22.96,
+          "max_gap_ms": 28.71
+        }
+      }
+    }
+  ]
+}

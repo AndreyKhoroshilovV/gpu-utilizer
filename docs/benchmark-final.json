@@ -1,0 +1,103 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "driver": "610.88",
+  "versions": {
+    "torch": "2.6.0+cu124",
+    "torchvision": "0.21.0+cu124",
+    "transformers": "4.49.0"
+  },
+  "backend": "redis",
+  "rounds": 128,
+  "results": [
+    {
+      "mode": "serial",
+      "jobs": 384,
+      "warmup_s": 5.347,
+      "seconds": 2.9914,
+      "jobs_per_s": 128.37,
+      "p50_ms": 1466.14,
+      "p95_ms": 2838.01,
+      "gpu_util_avg_pct": 22.59,
+      "device_used_peak_mib": 2162,
+      "batches": 384,
+      "model_loads": 0,
+      "model_cache_hits": 384,
+      "gpu_seconds": 2.361
+    },
+    {
+      "mode": "fifo2",
+      "jobs": 384,
+      "warmup_s": 11.108,
+      "seconds": 2.765,
+      "jobs_per_s": 138.88,
+      "p50_ms": 1422.45,
+      "p95_ms": 2647.12,
+      "gpu_util_avg_pct": 31.7,
+      "device_used_peak_mib": 2425,
+      "batches": 384,
+      "model_loads": 0,
+      "model_cache_hits": 384,
+      "gpu_seconds": 3.0664
+    },
+    {
+      "mode": "poll100",
+      "jobs": 384,
+      "warmup_s": 5.66,
+      "seconds": 41.193,
+      "jobs_per_s": 9.32,
+      "p50_ms": 20838.56,
+      "p95_ms": 39093.9,
+      "gpu_util_avg_pct": 24.82,
+      "device_used_peak_mib": 2268,
+      "batches": 384,
+      "model_loads": 0,
+      "model_cache_hits": 384,
+      "gpu_seconds": 5.3614
+    },
+    {
+      "mode": "event",
+      "jobs": 384,
+      "warmup_s": 5.366,
+      "seconds": 4.2891,
+      "jobs_per_s": 89.53,
+      "p50_ms": 2351.13,
+      "p95_ms": 4089.36,
+      "gpu_util_avg_pct": 17.46,
+      "device_used_peak_mib": 2206,
+      "batches": 384,
+      "model_loads": 0,
+      "model_cache_hits": 384,
+      "gpu_seconds": 2.4722
+    },
+    {
+      "mode": "batch",
+      "jobs": 384,
+      "warmup_s": 5.778,
+      "seconds": 6.334,
+      "jobs_per_s": 60.63,
+      "p50_ms": 3301.56,
+      "p95_ms": 6153.42,
+      "gpu_util_avg_pct": 16.46,
+      "device_used_peak_mib": 2324,
+      "batches": 48,
+      "model_loads": 48,
+      "model_cache_hits": 0,
+      "gpu_seconds": 5.7184
+    },
+    {
+      "mode": "resident",
+      "jobs": 384,
+      "warmup_s": 5.268,
+      "seconds": 1.5495,
+      "jobs_per_s": 247.83,
+      "p50_ms": 815.61,
+      "p95_ms": 1489.29,
+      "gpu_util_avg_pct": 22.5,
+      "device_used_peak_mib": 2365,
+      "batches": 48,
+      "model_loads": 0,
+      "model_cache_hits": 48,
+      "gpu_seconds": 1.0547
+    }
+  ]
+}

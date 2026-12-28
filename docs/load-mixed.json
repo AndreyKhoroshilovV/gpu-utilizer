@@ -1,0 +1,137 @@
+{
+  "scenario": "burst",
+  "workers": 1,
+  "auto_scaling": false,
+  "python": "3.11.14",
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "handler_module": "scripts.external_tasks",
+  "mix": [
+    {
+      "model": "whisper-asr",
+      "handler": "bench.whisper",
+      "precision": "fp16",
+      "memory_mb": 1024,
+      "model_memory_mb": 512
+    },
+    {
+      "model": "realesrgan",
+      "handler": "bench.realesrgan",
+      "precision": "fp16",
+      "memory_mb": 1024,
+      "model_memory_mb": 128
+    },
+    {
+      "model": "sd-pipe",
+      "handler": "bench.stable_diffusion",
+      "precision": "fp16",
+      "memory_mb": 1024,
+      "model_memory_mb": 256
+    },
+    {
+      "model": "birefnet-lite",
+      "handler": "bench.birefnet",
+      "precision": "fp16",
+      "memory_mb": 2048,
+      "model_memory_mb": 256
+    }
+  ],
+  "input_sha256": {
+    "realesrgan": "2314b190c8a089c63e5bb3cda202f7ac745405a4d1e74a1f4ba50ab55aae3600",
+    "whisper-asr": "66c7fe6b831d519b61c7a28eeb177ff355593b9ffce67ca8fc7f65b8851087fe",
+    "birefnet-lite": "2314b190c8a089c63e5bb3cda202f7ac745405a4d1e74a1f4ba50ab55aae3600"
+  },
+  "startup_s": 0.702,
+  "page": 8,
+  "worker_queue": {
+    "jobs": 24,
+    "by_model": {
+      "whisper-asr": 6,
+      "realesrgan": 6,
+      "sd-pipe": 6,
+      "birefnet-lite": 6
+    },
+    "seconds": 24.8089,
+    "submission_s": 0.0205,
+    "last_commit_s": 24.8052,
+    "page_read_s_sum": 0.0071,
+    "after_last_commit_s": 0.0038,
+    "jobs_per_s": 0.97,
+    "p50_ms": 23554,
+    "p95_ms": 24690,
+    "p99_ms": 24795,
+    "jobs_by_batch_size": {
+      "1": 24
+    },
+    "nvml_samples": 96,
+    "gpu_mean_pct": 17.21,
+    "vram_peak_mib": 3569,
+    "sampled_queue_peak": 23,
+    "timeline": [
+      {
+        "t": 0.0,
+        "completed": 0,
+        "ready": 0,
+        "gpu_pct": 28.0,
+        "vram_mb": 1803
+      }
+    ],
+    "model_metrics": {
+      "whisper-asr": {
+        "jobs": 6,
+        "p50_ms": 23257,
+        "p95_ms": 24502,
+        "p99_ms": 24502,
+        "generated_tokens": 60
+      },
+      "realesrgan": {
+        "jobs": 6,
+        "p50_ms": 23341,
+        "p95_ms": 24584,
+        "p99_ms": 24584
+      },
+      "sd-pipe": {
+        "jobs": 6,
+        "p50_ms": 23448,
+        "p95_ms": 24690,
+        "p99_ms": 24690
+      },
+      "birefnet-lite": {
+        "jobs": 6,
+        "p50_ms": 23554,
+        "p95_ms": 24795,
+        "p99_ms": 24795
+      }
+    }
+  },
+  "redis": {
+    "peek_count": 27,
+    "deep_peeks": 0,
+    "max_offset": 0,
+    "lrem": {
+      "calls": 24,
+      "usec": 129,
+      "usec_per_call": 5.38,
+      "rejected_calls": 0,
+      "failed_calls": 0
+    },
+    "lrange": {
+      "calls": 25,
+      "usec": 91,
+      "usec_per_call": 3.64,
+      "rejected_calls": 0,
+      "failed_calls": 0
+    }
+  },
+  "metrics": {
+    "cpu_prepare_seconds": 0.005952,
+    "cpu_finalize_seconds": 0.000911,
+    "transfer_seconds": 0.0,
+    "gpu_seconds": 7.862364,
+    "pinned_pool_hits": 0,
+    "pinned_pool_misses": 0,
+    "model_loads": 4,
+    "model_cache_hits": 20,
+    "oom_count": 0,
+    "process_restarts": 0
+  }
+}

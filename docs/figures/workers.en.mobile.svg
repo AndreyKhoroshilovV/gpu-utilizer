@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="302" viewBox="0 0 420 302" role="img" aria-labelledby="title description">
+  <title id="title">Preloaded queue</title>
+  <desc id="description">Jobs per second after warmup by worker count.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="420" height="302" rx="18" fill="var(--bg)"/>
+  <text x="18" y="34" font-size="21" fill="var(--ink)" font-weight="700" text-anchor="start">Preloaded queue</text>
+  <text x="399" y="33" font-size="16" fill="var(--muted)" font-weight="650" text-anchor="end">RTX 3070</text>
+  <path d="M18 53H400" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="18" y="80" font-size="16" fill="var(--muted)" font-weight="600" text-anchor="start">Workers</text>
+  <text x="240" y="80" font-size="16" fill="var(--muted)" font-weight="600" text-anchor="end">Avg. batch</text>
+  <text x="318" y="80" font-size="16" fill="var(--muted)" font-weight="600" text-anchor="end">GPU, %</text>
+  <text x="402" y="80" font-size="16" fill="var(--muted)" font-weight="600" text-anchor="end">Jobs/s</text>
+  <text x="18" y="111" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="start">1 unbatched</text>
+  <rect x="18" y="124" width="384" height="13" rx="4" fill="var(--grid)"/>
+  <rect x="18" y="124" width="64.1" height="13" rx="4" fill="var(--blue)"/>
+  <text x="402" y="111" font-size="18" fill="var(--blue)" font-weight="700" text-anchor="end">133.54</text>
+  <text x="240" y="111" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="end">—</text>
+  <text x="318" y="111" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="end">32.91</text>
+  <text x="18" y="181" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="start">3 batched</text>
+  <rect x="18" y="194" width="384" height="13" rx="4" fill="var(--grid)"/>
+  <rect x="18" y="194" width="379.18" height="13" rx="4" fill="var(--mint)"/>
+  <text x="402" y="181" font-size="18" fill="var(--mint)" font-weight="700" text-anchor="end">789.96</text>
+  <text x="240" y="181" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="end">16</text>
+  <text x="318" y="181" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="end">66.92</text>
+  <text x="18" y="251" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="start">4 batched</text>
+  <rect x="18" y="264" width="384" height="13" rx="4" fill="var(--grid)"/>
+  <rect x="18" y="264" width="346.03" height="13" rx="4" fill="var(--violet)"/>
+  <text x="402" y="251" font-size="18" fill="var(--violet)" font-weight="700" text-anchor="end">720.89</text>
+  <text x="240" y="251" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="end">12.4</text>
+  <text x="318" y="251" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="end">54.47</text>
+</svg>

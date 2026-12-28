@@ -1,0 +1,217 @@
+# Load testing
+
+[Русский](load.ru.md)
+
+`python -m scripts.load_benchmark` starts a private Redis instance, the scheduler and a process pool on one GPU. It measures the path from batch submission through QueueManager to reading results from Redis. For client measurements over HTTP and gRPC, use the [separate SDK benchmark](benchmark.md). For BiRefNet, Real-ESRGAN, full Whisper transcription and Stable Diffusion, see [external model setup](external-models.md).
+
+## Setup
+
+Use an idle GPU. The benchmark's isolated Redis instance cannot see GPU locks held by other installations. Put `redis-server` on PATH. On Windows the benchmark also checks `.bench-cache/redis-test/Redis-8.12.2-Windows-x64-msys2/redis-server.exe`. Redis listens on a random port on `127.0.0.1` only, uses a random password and writes to a temporary directory. The benchmark accepts no Redis URL. On exit it stops only its own child process.
+
+For the built-in models, install the dependencies and check local weights. The second command downloads public reference weights to `.bench-cache` if needed. All `load_benchmark` runs use local weights and check their SHA-256 digests.
+
+```powershell
+uv sync --locked --extra benchmark
+uv run --no-sync python -m scripts.gpu_benchmark --download-only
+```
+
+Run Python in this environment from the repository root. Without `--model`, jobs cycle through ResNet-18, a 3× super-resolution network and the Whisper Tiny encoder in FP16. By default, fixed random seeds determine the input tensors. Each process warms up the built-in models first.
+
+## Bursts and sustained load
+
+```powershell
+python -m scripts.load_benchmark --scenario burst --jobs 10000 --page 128 --model resnet18 --model superres --workers 2 --output burst.json
+python -m scripts.load_benchmark --scenario stream --seconds 1800 --workers 3 --page 64 --window 4 --output soak.json
+python -m scripts.load_benchmark --scenario stream --seconds 3600 --rate 100 --workers 2 --page 10 --window 8 --output hour.json
+python -m scripts.load_benchmark --scenario stream --seconds 90 --workers 4 --adaptive --page 64 --window 8 --output adaptive.json
+```
+
+The pool size is fixed unless you pass `--adaptive`. With this flag, `--workers` sets a ceiling for the standard scheduler. It starts with one process and keeps assigning work while the others start. `worker_queue.timeline` records snapshots on decision changes and every five seconds. Polling can miss short windows. `final_tuning` records the last decision. For a controlled comparison that pauses dispatch during warm-up, use [tune mode](benchmark.md).
+
+In `burst` mode, submit up to 10,000 jobs with up to 128 pages in flight. In `stream` mode, the benchmark submits jobs for `--seconds` and then waits for accepted jobs to finish. `--rate` sets the target jobs per second. At zero, only the window limits submissions. `--page` sets the page size from 1 to 256 and `--window` sets the number of pages in flight. If execution falls behind, the producer waits for space. For heavy models, increase `--timeout` and reduce the page size.
+
+Once per minute, the benchmark prints the result count, ready queue depth and latest readings for GPU utilization and VRAM usage. Utilization is a point-in-time reading. The benchmark does not calculate a one-minute average.
+
+## Batch profiling
+
+Run these commands sequentially on the same GPU to compare the two modes. Both use three warm processes. To test ResNet-18 alone, add `--model resnet18` to both commands.
+
+```powershell
+python -m scripts.load_benchmark --scenario stream --seconds 16 --workers 3 --page 64 --window 8 --profile --output default.json
+python -m scripts.load_benchmark --scenario stream --seconds 16 --workers 3 --page 64 --window 8 --profile --cpu-threads 1 --output single-thread.json
+```
+
+The `profile` report uses milliseconds. Counts and averages cover the full run. Each operation's p50, p95 and p99 use the latest 8,192 measurements. After sorting, the benchmark takes the value at one-based position ⌈p × N⌉. Built-in models warm up before collection starts. With autoscaling, startup of additional processes falls within the measurement period.
+
+| Field in `profile.batch_ms` | Per-batch measurement |
+|---|---|
+| `cuda_batch_gap` | CUDA Event time from the end of one handler call to the start of the next in the same process. Excludes the first batch and gaps across restarts. Other processes may use the GPU during this interval. |
+| `cuda_batch_span`, `gpu` | Time from the first to the last processing event and the sum of microbatch processing intervals, respectively. These intervals may include CPU delays in launching kernels. |
+| `cpu_prepare`, `cpu_staging` | CPU input preparation and the staging portion of that time. Staging includes buffer allocation or reuse and tensor assembly. |
+| `transfer` | CPU → GPU input transfer time measured with CUDA Events when `transfer=True`. Excludes copies inside custom handlers. |
+| `ipc_request`, `ipc_response` | Time from the start of the exchange in the parent to receipt of the decoded request in the child, and from completion to return to the parent loop. Includes serialization and thread waits. |
+| `roundtrip`, `child` | Full round trip including execution, and the portion spent inside the child process. |
+| `redispatch_gap` | Time from result receipt to the next dispatch to the same process. Includes committing results, waiting for work, selecting and claiming new jobs. |
+
+`profile.queue_ms` measures queue methods. `submit` and `read` cover a page of jobs, `peek` reads candidates, and `claim` and `commit` claim and acknowledge a group. Timing includes encoding, Redis and asyncio scheduling. The [ResNet-18 example](latency.md#where-time-goes-under-load) shows how to break down costs inside these methods.
+
+- `profile.redis_ms` measures a Lua script or a single pipeline of commands from request to response. `peek` reads candidates, `claim` claims jobs and `transition` changes their state. The times include network and asyncio waits. See `redis.evalsha.usec_per_call` for server time per command in microseconds.
+- `profile.serialization_ms` measures encoding and decoding of a single object (`encode` and `decode`). `submission` includes all argument preparation for one job, including ID creation, validation and metadata serialization.
+
+Queue method times already include these measurements. Worker operations, CPU and GPU work can overlap, so adding every duration would double-count time.
+
+The benchmark option `--cpu-threads N` and agent setting `WORKER_CPU_THREADS=N` set `OMP_NUM_THREADS` and `MKL_NUM_THREADS` in the child before importing handlers. Omitting the option preserves the environment. These settings affect internal library parallelism. Worker count, batch sizes and preparation thread count stay the same. For CPU-intensive processing, also test 2 and 4.
+
+### Aggregate CUDA activity
+
+To identify periods when none of the measured workers ran kernels, run a separate test with PyTorch and CUPTI event collection. `--cuda-trace` works in `stream` mode with built-in models and a fixed process count.
+
+```powershell
+python -m scripts.load_benchmark --scenario stream --seconds 15 --workers 3 --page 64 --window 8 --profile --cuda-trace --cpu-threads 1 --output cuda-trace.json
+```
+
+Each child process starts recording before the 32nd microbatch handler call and stops after the 192nd. `cuda_trace.trace_window_s` covers the intersection of the recording windows across all processes. Increase `--seconds` if recording did not finish. Raw files go into a temporary directory and are deleted on exit.
+
+For `kernel`, `gpu_memcpy` and `all`, `coverage_pct` is the share of time with at least one operation of the corresponding type active. Overlap across streams and processes counts once. `all` also includes `gpu_memset`. `gap_ge_1ms_pct` measures the share of the window spent in gaps of at least 1 ms. `max_gap_ms` gives the longest gap. This calculation excludes other applications on the GPU. Kernel activity alone cannot tell you how many compute units are busy. Recording and exporting events slows processing, so use separate runs without `--cuda-trace` to compare throughput.
+
+### RTX 3070 results
+
+The [measurement report](load-profile.json) includes 13 short runs with 126,080 verified results and two separate CUDA traces. The test used one RTX 3070 on Windows, PyTorch 2.16.0+cu132 and local Redis. Jobs generated input tensors on the CPU using fixed seeds and ran models in FP16. The mixed workload cycled through ResNet-18, 3× super-resolution and the Whisper Tiny encoder. The window held up to eight pages of 64 jobs each. Timings include draining the queue after submissions stopped.
+
+The first series submitted jobs for 15 seconds with profiling disabled. Its second configuration set `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1` in the benchmark process environment. The `--profile` series ran for 16 seconds and applied `--cpu-threads 1` only to child processes. In each table row, the first value uses inherited settings and the second uses one thread.
+
+| Workload | Workers | Jobs/s without profiling | Jobs/s with profiling | Profiled p95, ms | Profiled NVML, % |
+|---|---:|---:|---:|---:|---:|
+| ResNet-18 | 1 | 280 → 454 | 277 → 441 | 2028 → 1193 | 26.5 → 34.2 |
+| ResNet-18 | 3 | 593 → 940 | 662 → 861 | 774 → 660 | 35.3 → 44.3 |
+| Three models | 3 | 551 → 772 | 638 → 740 | 802 → 694 | 58.7 → 71.5 |
+
+In the mixed run with three processes, average CPU preparation per batch fell from 18.77 to 12.35 ms. The average gap between CUDA calls in the same process fell from 31.45 to 24.95 ms. With one thread, each batch took 0.73 ms for input copies, 0.98 ms to send the request to the worker and 1.79 ms to receive the response. Claiming and committing a group through the queue took 4.57 and 5.03 ms. Server time averaged 208 µs per command across all `EVALSHA` calls.
+
+In two separate traces with three processes, the share of the common window with active kernels rose from 42.26% to 67.59%. Including memory copies and fills, the share of gaps of at least 1 ms fell from 42.95% to 22.96%. The windows were short at 5.56 and 3.76 s. Profiling adds overhead, batch composition varies and the GPU also drives the desktop. These observations apply to this workload.
+
+Four single-threaded processes achieved 546 jobs/s with p95 of 987 ms in the mixed run. On this machine, a reasonable starting point for another test is three warm processes with one thread each. With real images and audio, measure decoding and input processing again.
+
+## Real inputs and comparisons
+
+```powershell
+python -m scripts.load_benchmark --scenario compare --jobs 24 --image photo.jpg --audio audio.wav --output files.json
+python -m scripts.load_benchmark --scenario compare --jobs 128 --model resnet18 --triton-url http://127.0.0.1:8000 --triton-model resnet18 --triton-input input --triton-output output
+```
+
+Both vision models use the same image file. Supply uncompressed PCM16 WAV for Whisper. The benchmark takes the first 30 seconds, mixes channels to mono, resamples to 16 kHz and computes features. It reuses one file of each type throughout the run. The benchmark stores files as artifacts and passes references to workers. Models without an input path use synthetic data.
+
+After the queue stops, `compare` warms up the same models and replays the same inputs through standard PyTorch sequentially, one per call. Timing includes preparation and retrieval of the output on the CPU. The queue also reads artifacts and batches compatible jobs. The figures compare complete execution modes. Validation checks shapes, finite values and output RMS agreement with tolerances of 2% and 0.001. This check cannot guarantee element-wise equality.
+
+With an explicit `--triton-url`, the benchmark also sends prepared input tensors to the specified server. Use a Triton HTTP V2 compatible endpoint with binary tensors, one FP16 input and one FP16 or FP32 output with the same shape as the corresponding model's output. The server must have equivalent weights and the same axis order. The server model name defaults to `--model`. The `--triton-model` override applies to a single model. Warm-up and comparison run sequentially with batch size 1.
+
+For a custom module, pass `--handler-module`, `--handler`, a single `--model`, `--weights` and `--input` in `burst` or `stream` mode. The worker receives the weights directory in `GPU_BENCH_WEIGHTS` and the selected precision in `ctx.task.tags["precision"]`. Files with the `.json` extension are parsed as JSON. Other files arrive as bytes. Both single and batched handlers are supported. For custom modules, timing includes weight loading. The local full-transcription example requires a mono 16 kHz PCM16 WAV file up to 30 seconds long.
+
+```powershell
+python -m scripts.load_benchmark --scenario burst --jobs 8 --handler-module scripts.external_tasks --handler bench.whisper --model whisper --input speech.wav --weights ./local-whisper --precision fp16 --model-memory-mb 512 --memory-mb 1024
+```
+
+To alternate between external models in `burst` or `stream` mode, pass the path to a local JSON file with `--mix`. This mode loads all handlers from one module, which defaults to `scripts.external_tasks`. Override it with `--handler-module`. The following `mix.json` example uses two handlers.
+
+```json
+[
+  {
+    "model": "speech",
+    "handler": "bench.whisper",
+    "weights": "models/whisper",
+    "input": "samples/speech.wav",
+    "memory_mb": 1024,
+    "model_memory_mb": 512,
+    "precision": "fp16"
+  },
+  {
+    "model": "upscale",
+    "handler": "bench.realesrgan",
+    "weights": "models/realesrgan",
+    "input": "samples/photo.jpg",
+    "memory_mb": 2048,
+    "model_memory_mb": 128
+  }
+]
+```
+
+```powershell
+python -m scripts.load_benchmark --scenario burst --mix mix.json --jobs 8 --page 4 --output mixed.json
+python -m scripts.load_benchmark --scenario stream --mix mix.json --seconds 1800 --page 4 --window 2 --output mixed-stream.json
+```
+
+The file must contain a nonempty array. Each entry requires a unique model name `model`, a registered `handler`, a local `weights` directory and an `input` file. Relative paths resolve from the JSON file's directory. The `memory_mb`, `model_memory_mb` and `precision` settings override command-line options per model. The defaults are 128 MiB, 0 MiB and FP16. Adjust memory estimates for your resolution and weights. Avoid combining `--mix` with `--handler`, `--model`, `--weights`, `--input`, `--image` or `--audio`.
+
+The benchmark submits jobs in round-robin order following the entries. In `burst` mode, specify at least one job per model. `GPU_BENCH_MODEL_DIRS` gives the worker a JSON mapping from model names to absolute weight directories. The benchmark restores the previous environment after the scenario. `worker_queue.model_metrics` includes job counts and latency percentiles per model. Speech recognition also reports the total `generated_tokens` count. The report excludes input contents and transcripts.
+
+## Fault injection
+
+```powershell
+python -m scripts.load_benchmark --scenario faults --output recovery.json
+```
+
+In the first job, the worker raises a synthetic `MemoryError` without exhausting physical memory. In the second, it terminates its own child process with exit code 73. A marker file limits each failure to the first attempt. The benchmark requires exactly one retry and a successful result in each case.
+
+Next the benchmark pauses dispatch, enqueues another job, writes an RDB snapshot with `SAVE`, stops its Redis instance and verifies that the port closes. Half a second later it starts a new process on the same port. The existing client reconnects, dispatch resumes and the benchmark verifies the result of the previously accepted job. This simulates a brief outage after a checkpoint. Periodic snapshots and AOF are disabled. Loss of unsaved writes and outages long enough for leases to expire require separate testing.
+
+## Reading the report
+
+`nvml_samples` counts NVML readings collected roughly every 250 ms. `gpu_mean_pct` and `vram_peak_mib` give the mean utilization and maximum memory usage sampled across the entire physical GPU. Higher peaks may occur between polls. Both fields remain `null` if NVML fails. The one-minute snapshots in `timeline` come separately from worker telemetry. Reports without `nvml_samples` provide only snapshots for analysis.
+
+- `startup_s` covers pool startup and warm-up. `worker_queue.seconds` runs from the start of submission to verification of the final page. `jobs_per_s` includes reading completed results.
+- `submission_s` and `last_commit_s` show elapsed time to the end of submissions and to the final result write. Percentiles measure time from the start of each page submission to Redis acknowledgment, rounded to milliseconds.
+- The benchmark tracks successful writes in the scheduler process. Once every job on a page finishes, a single `get_results` call reads it from Redis. `page_read_s_sum` sums potentially overlapping read intervals. `after_last_commit_s` gives time remaining after the last acknowledgment. These durations are already part of elapsed time.
+- `jobs_by_batch_size` counts jobs by scheduler batch width. Internal microbatches can be smaller. `metrics` aggregates process activity after warm-up. CUDA Events bound transfer and handler time on the stream, including gaps between kernel launches. CPU preparation, transfer and computation can overlap.
+- `redis` shows queue scan counts and offsets, plus Redis statistics for `LREM` and `LRANGE`. `usec` reports cumulative server time for each command.
+
+## Verified results
+
+### Half an hour with four models
+
+In a [30-minute run on an RTX 3070](load-soak.json), two processes completed all 19,832 jobs, 4,958 per model. Average throughput from initial submission to final result verification was **11.02 jobs/s** over 1,800.45 s. Process startup took another 1.16 s. Timing included the first weight load. There were no out-of-memory failures or crash restarts. The run recorded 8 model loads and 19,824 cache hits.
+
+Across 7,076 NVML samples, average physical GPU utilization was **74.93%**. Peak observed VRAM usage was **5,624 MiB**. At the one-minute snapshots from minute 1 through 29, memory usage ranged from 5,153 to 5,208 MiB. Measurements cover the entire GPU, including other applications.
+
+| Model | Jobs | P50, ms | P95, ms | P99, ms |
+|---|---:|---:|---:|---:|
+| Whisper Tiny with decoder | 4,958 | 656 | 887 | 1,037 |
+| Real-ESRGAN x4plus | 4,958 | 709 | 949 | 1,141 |
+| Stable Diffusion Tiny | 4,958 | 802 | 1,066 | 1,273 |
+| BiRefNet Lite | 4,958 | 1,429 | 1,686 | 2,056 |
+| All jobs | 19,832 | 791 | 1,505 | 1,768 |
+
+Latency includes queue time up to Redis acknowledgment. The benchmark submitted pages of four jobs without a rate cap, with up to 16 jobs in flight. Each handler processed one input per call. The process count stayed fixed to measure stability under sustained load. [Automatic tuning under sustained traffic was tested separately](benchmark.md#testing-automatic-tuning-under-sustained-traffic).
+
+To reproduce the run, prepare [weights and reference inputs](external-models.md) using the [example mix](../examples/load-mix.json). Run the command in an environment with trusted local BiRefNet code. The run reuses the same image, synthesized phrase and text prompt. Full-size BiRefNet and Stable Diffusion require separate measurements.
+
+```powershell
+python -m scripts.load_benchmark --scenario stream --seconds 1800 --mix .bench-cache/mix.json --workers 2 --page 4 --window 4 --timeout 240 --output docs/load-soak.json
+```
+
+### Burst and recovery
+
+On an RTX 3070 with PyTorch 2.16.0+cu132 and local Redis 8.12.2, a [burst](load-burst.json) of 5,000 ResNet-18 and 5,000 super-resolution jobs took 44.73 s after 16.78 s of startup and warm-up. Two processes delivered 223.56 jobs/s. The last write completed at 44.66 s. Subsequent reads and validation took 72 ms. There were no deep queue scans. The 10,000 `LREM` commands took 30.74 ms in total.
+
+In an initial diagnostic run, waiting on 79 pages concurrently through `watch_results` caused repeated reads of pending job metadata. After 184 s, the benchmark had received 1,010 results. This incomplete run used a different waiting mechanism in the benchmark and different filtering of completed results on the server.
+
+In the [recovery test](load-faults.json), each of the two handler failures triggered one retry. The worker process restarted once. Recovery of a pending job after the Redis restart took 1.88 s.
+
+In a [short sustained-load check](load-stream.json), two workers accepted 2,560 jobs across three models in five seconds. Including queue drain time, the run took 5.64 s at 454.01 jobs/s. P95 was 779 ms. The pinned memory pool reused buffers on 311 of 322 requests. This short run checks the in-flight window limit and queue drain. Use the 30–60 minute scenarios above to assess longer-term stability.
+
+The [real file comparison](load-files.json) used a 3,237,314-byte JPEG and a 491,516-byte stereo PCM16 WAV at 22,050 Hz. Their SHA-256 digests are in the report. Each of the three handlers received eight jobs. Output shapes matched and the maximum absolute RMS difference was 0.0000434.
+
+| Mode | Time for 24 jobs | Jobs/s |
+|---|---:|---:|
+| One process through the queue, batches of 8 | 1.545 s | 15.54 |
+| Sequential PyTorch, 1 input per call | 1.478 s | 16.24 |
+
+The worker spent 1.434 s on preparation including artifact reads and decoding, 0.0024 s on transfers and 0.034 s on the handler in the CUDA stream. With these files, start by optimizing reads and decoding. The built-in Whisper encoder computes features without generating text in this scenario. Triton tests cover the binary protocol through `httpx.MockTransport`. These measurements do not include a separate Triton server.
+
+Use the following PowerShell commands for the short run and verification.
+
+```powershell
+python -m scripts.load_benchmark --scenario stream --seconds 5 --workers 2 --page 64 --window 4 --output stream.json
+$env:GPU_UTILIZER_TEST_LOAD = '1'
+$env:GPU_UTILIZER_TEST_CUDA = '1'
+python -m pytest tests/test_load_benchmark.py tests/test_cuda_graphs.py tests/test_cuda_graph_runtime.py
+```

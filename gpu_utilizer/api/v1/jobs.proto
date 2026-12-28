@@ -1,0 +1,155 @@
+syntax = "proto3";
+
+package gpu_utilizer.v1;
+
+// Authentication uses "authorization: Bearer <key or OAuth access token>" metadata.
+// Timestamps are ISO 8601 UTC strings. Durations are seconds unless otherwise noted.
+// All *_json fields carry UTF-8 encoded JSON, including primitive values and null.
+service Jobs {
+  rpc Health(Empty) returns (HealthReply);
+  rpc Status(Empty) returns (Document);
+  rpc Agents(Empty) returns (Document);
+  rpc Scaling(Empty) returns (Document);
+  rpc Memory(Empty) returns (Document);
+  rpc TaskMemory(TaskId) returns (Document);
+  rpc Runtime(Empty) returns (Document);
+  // Admin only. The credential itself appears once, in the IssueKey reply.
+  rpc IssueKey(KeyGrant) returns (Document);
+  rpc ListKeys(Empty) returns (Document);
+  rpc RevokeKey(KeyId) returns (Changed);
+  // These two operations apply only to a local worker pool.
+  rpc SetMode(ScalingMode) returns (ScalingMode);
+  rpc SetWorkers(WorkerCount) returns (WorkerCount);
+  rpc Submit(Submission) returns (JobId);
+  rpc SubmitBatch(SubmissionBatch) returns (Accepted);
+  rpc GetResults(JobIds) returns (Results);
+  // One terminal result per distinct id. Results may arrive out of order.
+  rpc WatchResults(JobIds) returns (stream Results);
+  rpc Info(JobId) returns (Document);
+  rpc History(JobId) returns (Document);
+  rpc Group(GroupId) returns (Document);
+  rpc Recent(Page) returns (Document);
+  rpc Dead(Page) returns (Document);
+  rpc Retry(JobId) returns (JobId);
+  rpc Cancel(JobId) returns (Changed);
+  rpc CancelGroup(GroupId) returns (Removed);
+  rpc WatchJob(JobId) returns (stream Document);
+  rpc Drain(Device) returns (Changed);
+  rpc ResumeDevice(Device) returns (Changed);
+  rpc Telemetry(Window) returns (Document);
+  rpc CancelSchedule(JobId) returns (Changed);
+  rpc Upload(stream Chunk) returns (Artifact);
+  rpc Download(Artifact) returns (stream Chunk);
+  rpc Pause(Queue) returns (Changed);
+  rpc Resume(Queue) returns (Changed);
+  rpc Flush(Queue) returns (Removed);
+}
+
+message Empty {}
+message KeyGrant {
+  string name = 1;
+  repeated string scopes = 2;
+  optional uint32 ttl_seconds = 3;
+}
+message KeyId { string id = 1; }
+message HealthReply { string version = 1; double uptime = 2; }
+message Document { bytes json = 1; }
+message JobId { string job_id = 1; }
+message TaskId { string task_id = 1; }
+message ScalingMode { optional bool auto_scaling = 1; }
+message WorkerCount { optional uint32 count = 1; }
+message GroupId { string group_id = 1; }
+message Device { uint32 gpu_id = 1; optional double timeout = 2; }
+message Window { uint32 hours = 1; }
+message Page { uint32 limit = 1; }
+message Queue { uint32 priority = 1; }
+message Changed { bool changed = 1; }
+message Removed { uint64 count = 1; }
+message Artifact { string url = 1; }
+message Chunk { bytes data = 1; }
+
+// Optional scalars preserve server defaults, in particular priority 0,
+// max_retries 0, and explicit false for allow_batching or requires_model_cache.
+message Task {
+  optional string task_id = 1;
+  optional string task_type = 2;
+  optional string handler = 3;
+  optional string model = 4;
+  optional string version = 5;
+  optional string framework = 6;
+  optional uint32 priority = 7;
+  optional uint32 timeout = 8;
+  optional uint32 max_retries = 9;
+  optional string deadline = 10;
+  optional string queue = 11;
+  optional uint32 concurrency_limit = 12;
+  optional string idempotency_key = 13;
+  optional string group_id = 14;
+  optional string scheduled_at = 15;
+  optional double repeat_every = 16;
+  repeated string depends_on = 17;
+  optional uint64 memory_estimate = 18;
+  optional uint64 model_memory_mb = 19;
+  optional string compute_capability = 20;
+  optional string cuda_version = 21;
+  optional uint32 batch_size = 22;
+  optional string batch_key = 23;
+  optional uint32 max_batch_size = 24;
+  optional uint32 max_batch_wait_ms = 25;
+  optional bool resumable = 26;
+  optional bool requires_model_cache = 27;
+  optional bool allow_batching = 28;
+  optional bytes resume_state_json = 29;
+  optional double progress = 30;
+  optional string input_url = 31;
+  optional string output_url = 32;
+  optional string data_format = 33;
+  optional string user_id = 34;
+  optional string team_id = 35;
+  optional string project_id = 36;
+  map<string, string> tags = 37;
+  optional string created_at = 38;
+  optional string retry_strategy = 39;
+  optional double retry_backoff = 40;
+  optional double retry_max_delay = 41;
+  optional string input_from = 42;
+  optional string callback_url = 43;
+  optional bool memory_auto = 44;
+}
+
+message Submission {
+  Task task = 1;
+  bytes input_json = 2;
+  optional string client_id = 3;
+  optional string callback_url = 4;
+}
+
+// Batches are bounded to 256 jobs. On failure job_ids is the accepted prefix.
+message SubmissionBatch { repeated Submission jobs = 1; }
+message Accepted { repeated string job_ids = 1; optional string error = 2; }
+message JobIds { repeated string job_ids = 1; }
+message Results { repeated Result results = 1; }
+message Result {
+  string job_id = 1;
+  string task_id = 2;
+  string status = 3;
+  optional string worker_id = 4;
+  optional string started_at = 5;
+  optional string completed_at = 6;
+  optional double execution_time = 7;
+  optional bytes result_data_json = 8;
+  optional string result_url = 9;
+  optional string error_message = 10;
+  optional string error_code = 11;
+  optional uint32 retry_count = 12;
+  optional bytes resume_state_json = 13;
+  optional double progress = 14;
+  optional uint32 batch_size = 15;
+  optional uint64 peak_memory_mb = 16;
+  optional bool model_cache_hit = 17;
+  optional double model_load_time = 18;
+  optional uint64 gpu_memory_used = 19;
+  optional double gpu_utilization = 20;
+  optional double queue_time = 21;
+  optional double context_switch_time = 22;
+}

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="370" viewBox="0 0 420 370" role="img" aria-labelledby="title description">
+  <title id="title">GPU utilization over 30 minutes</title>
+  <desc id="description">Minute snapshots and overall mean from NVML.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="420" height="370" rx="18" fill="var(--bg)"/>
+  <text x="20" y="35" font-size="21" fill="var(--ink)" font-weight="700" text-anchor="start">GPU utilization over 30 minutes</text>
+  <path d="M20 53H400" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="20" y="83" font-size="16" fill="var(--muted)" font-weight="550" text-anchor="start">Jobs</text>
+  <text x="20" y="109" font-size="21" fill="var(--ink)" font-weight="750" text-anchor="start">19,832</text>
+  <text x="144" y="83" font-size="16" fill="var(--muted)" font-weight="550" text-anchor="start">Mean GPU</text>
+  <text x="144" y="109" font-size="21" fill="var(--mint)" font-weight="750" text-anchor="start">74.93%</text>
+  <path d="M126 70v42" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="268" y="83" font-size="16" fill="var(--muted)" font-weight="550" text-anchor="start">Peak VRAM</text>
+  <text x="268" y="109" font-size="21" fill="var(--violet)" font-weight="750" text-anchor="start">5,624 MiB</text>
+  <path d="M250 70v42" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M64 283H389" stroke="var(--edge)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="55" y="289" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="end">0%</text>
+  <path d="M64 212H389" stroke="var(--edge)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="55" y="218" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="end">50%</text>
+  <path d="M64 141H389" stroke="var(--edge)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="55" y="147" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="end">100%</text>
+  <text x="64" y="309" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">0</text>
+  <text x="172.33" y="309" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">10</text>
+  <text x="280.67" y="309" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">20</text>
+  <text x="377" y="309" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">30 min</text>
+  <path fill="var(--teal)" d="M64 240.4L74.84 175.08L85.7 167.98L96.56 142.42L107.44 190.7L118.31 142.42L129.17 167.98L140.02 199.22L150.86 150.94L161.73 156.62L172.6 187.86L183.45 162.3L194.29 159.46L205.16 202.06L216 175.08L226.84 213.42L237.68 160.88L248.54 167.98L259.4 203.48L270.26 162.3L281.1 142.42L291.96 185.02L302.82 220.52L313.68 142.42L324.55 169.4L335.39 180.76L346.25 153.78L357.09 158.04L367.94 160.88L378.79 186.44L378.79 283H64Z" opacity=".10"/>
+  <path d="M64 176.6H389" stroke="var(--mint)" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 6"/>
+  <path d="M64 240.4L74.84 175.08L85.7 167.98L96.56 142.42L107.44 190.7L118.31 142.42L129.17 167.98L140.02 199.22L150.86 150.94L161.73 156.62L172.6 187.86L183.45 162.3L194.29 159.46L205.16 202.06L216 175.08L226.84 213.42L237.68 160.88L248.54 167.98L259.4 203.48L270.26 162.3L281.1 142.42L291.96 185.02L302.82 220.52L313.68 142.42L324.55 169.4L335.39 180.76L346.25 153.78L357.09 158.04L367.94 160.88L378.79 186.44" stroke="var(--teal)" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="64" cy="240.4" r="3.2" fill="var(--mint)"/>
+  <circle cx="74.84" cy="175.08" r="3.2" fill="var(--mint)"/>
+  <circle cx="85.7" cy="167.98" r="3.2" fill="var(--mint)"/>
+  <circle cx="96.56" cy="142.42" r="3.2" fill="var(--mint)"/>
+  <circle cx="107.44" cy="190.7" r="3.2" fill="var(--mint)"/>
+  <circle cx="118.31" cy="142.42" r="3.2" fill="var(--mint)"/>
+  <circle cx="129.17" cy="167.98" r="3.2" fill="var(--mint)"/>
+  <circle cx="140.02" cy="199.22" r="3.2" fill="var(--mint)"/>
+  <circle cx="150.86" cy="150.94" r="3.2" fill="var(--mint)"/>
+  <circle cx="161.73" cy="156.62" r="3.2" fill="var(--mint)"/>
+  <circle cx="172.6" cy="187.86" r="3.2" fill="var(--mint)"/>
+  <circle cx="183.45" cy="162.3" r="3.2" fill="var(--mint)"/>
+  <circle cx="194.29" cy="159.46" r="3.2" fill="var(--mint)"/>
+  <circle cx="205.16" cy="202.06" r="3.2" fill="var(--mint)"/>
+  <circle cx="216" cy="175.08" r="3.2" fill="var(--mint)"/>
+  <circle cx="226.84" cy="213.42" r="3.2" fill="var(--mint)"/>
+  <circle cx="237.68" cy="160.88" r="3.2" fill="var(--mint)"/>
+  <circle cx="248.54" cy="167.98" r="3.2" fill="var(--mint)"/>
+  <circle cx="259.4" cy="203.48" r="3.2" fill="var(--mint)"/>
+  <circle cx="270.26" cy="162.3" r="3.2" fill="var(--mint)"/>
+  <circle cx="281.1" cy="142.42" r="3.2" fill="var(--mint)"/>
+  <circle cx="291.96" cy="185.02" r="3.2" fill="var(--mint)"/>
+  <circle cx="302.82" cy="220.52" r="3.2" fill="var(--mint)"/>
+  <circle cx="313.68" cy="142.42" r="3.2" fill="var(--mint)"/>
+  <circle cx="324.55" cy="169.4" r="3.2" fill="var(--mint)"/>
+  <circle cx="335.39" cy="180.76" r="3.2" fill="var(--mint)"/>
+  <circle cx="346.25" cy="153.78" r="3.2" fill="var(--mint)"/>
+  <circle cx="357.09" cy="158.04" r="3.2" fill="var(--mint)"/>
+  <circle cx="367.94" cy="160.88" r="3.2" fill="var(--mint)"/>
+  <circle cx="378.79" cy="186.44" r="3.2" fill="var(--mint)"/>
+  <circle cx="23" cy="343" r="4" fill="var(--mint)"/>
+  <text x="38" y="349" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="start">Minute snapshot</text>
+  <path d="M208 343h25" stroke="var(--mint)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+  <text x="247" y="349" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="start">Overall mean</text>
+</svg>

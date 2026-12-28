@@ -1,0 +1,34 @@
+[
+  {
+    "model": "whisper-asr",
+    "handler": "bench.whisper",
+    "weights": "whisper-full",
+    "input": "whisper-full/test.wav",
+    "memory_mb": 1024,
+    "model_memory_mb": 512
+  },
+  {
+    "model": "realesrgan",
+    "handler": "bench.realesrgan",
+    "weights": "realesrgan",
+    "input": "test-input.png",
+    "memory_mb": 1024,
+    "model_memory_mb": 128
+  },
+  {
+    "model": "sd-pipe",
+    "handler": "bench.stable_diffusion",
+    "weights": "sd-pipe",
+    "input": "sd-pipe/prompt.json",
+    "memory_mb": 1024,
+    "model_memory_mb": 256
+  },
+  {
+    "model": "birefnet-lite",
+    "handler": "bench.birefnet",
+    "weights": "birefnet_lite",
+    "input": "test-input.png",
+    "memory_mb": 2048,
+    "model_memory_mb": 256
+  }
+]

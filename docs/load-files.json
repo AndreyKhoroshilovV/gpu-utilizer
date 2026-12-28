@@ -1,0 +1,87 @@
+{
+  "scenario": "compare",
+  "workers": 1,
+  "python": "3.11.14",
+  "torch": "2.16.0+cu132",
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "inputs": {
+    "resnet18": "image",
+    "superres": "image",
+    "whisper": "audio"
+  },
+  "input_sha256": {
+    "resnet18": "82f02f775da98d10506050f33fc830fd54d7a4054e02ea977848c82b31a845eb",
+    "superres": "82f02f775da98d10506050f33fc830fd54d7a4054e02ea977848c82b31a845eb",
+    "whisper": "46c758f03534be1a2247413e7e5d92bcfdae1986f8f7f9fcaeabd3a72d131a2b"
+  },
+  "startup_s": 11.263,
+  "page": 64,
+  "worker_queue": {
+    "jobs": 24,
+    "by_model": {
+      "resnet18": 8,
+      "superres": 8,
+      "whisper": 8
+    },
+    "seconds": 1.5448,
+    "submission_s": 0.0107,
+    "last_commit_s": 1.5378,
+    "page_read_s_sum": 0.006,
+    "after_last_commit_s": 0.007,
+    "jobs_per_s": 15.54,
+    "p50_ms": 1438,
+    "p95_ms": 1537,
+    "p99_ms": 1537,
+    "jobs_by_batch_size": {
+      "8": 24
+    },
+    "sampled_queue_peak": 16,
+    "timeline": [
+      {
+        "t": 0.0,
+        "completed": 0,
+        "ready": 0,
+        "gpu_pct": 6.0,
+        "vram_mb": 2152
+      }
+    ]
+  },
+  "redis": {
+    "peek_count": 5,
+    "deep_peeks": 0,
+    "max_offset": 0,
+    "lrem": {
+      "calls": 24,
+      "usec": 66,
+      "usec_per_call": 2.75,
+      "rejected_calls": 0,
+      "failed_calls": 0
+    },
+    "lrange": {
+      "calls": 3,
+      "usec": 15,
+      "usec_per_call": 5.0,
+      "rejected_calls": 0,
+      "failed_calls": 0
+    }
+  },
+  "metrics": {
+    "cpu_prepare_seconds": 1.434175,
+    "cpu_finalize_seconds": 0.00022,
+    "transfer_seconds": 0.002395,
+    "gpu_seconds": 0.034421,
+    "pinned_pool_hits": 0,
+    "pinned_pool_misses": 3,
+    "model_loads": 0,
+    "model_cache_hits": 3,
+    "oom_count": 0,
+    "process_restarts": 0
+  },
+  "pytorch": {
+    "batch_size": 1,
+    "jobs": 24,
+    "seconds": 1.478,
+    "jobs_per_s": 16.24,
+    "max_abs_rms_diff": 4.3392181396484375e-05
+  }
+}

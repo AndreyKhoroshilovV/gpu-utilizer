@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="302" viewBox="0 0 920 302" role="img" aria-labelledby="title description">
+  <title id="title">Three photos in one batch</title>
+  <desc id="description">One worker groups three compatible jobs into a batch. Each result stays associated with its job ID.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="920" height="302" rx="18" fill="var(--bg)"/>
+  <text x="125" y="40" font-size="21" fill="var(--ink)" font-weight="700" text-anchor="middle">3 jobs</text>
+  <text x="460" y="40" font-size="21" fill="var(--ink)" font-weight="700" text-anchor="middle">1 GPU batch</text>
+  <text x="795" y="40" font-size="21" fill="var(--ink)" font-weight="700" text-anchor="middle">3 results</text>
+  <path d="M218 93C273 93 266 139 314 139" stroke="var(--amber)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M606 139C650 139 647 93 691 93" stroke="var(--amber)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M683 87l8 6-8 6" stroke="var(--amber)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="32" y="62" width="186" height="62" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <g transform="translate(48 69)">
+  <rect x="0" y="0" width="72" height="48" rx="7" fill="#ffcb8c"/>
+  <circle cx="52" cy="13" r="9" fill="#ffefcc"/>
+  <path fill="#a5606b" d="M0 39L14 24 30 35 48 30 72 41V43Q72 48 66 48H6Q0 48 0 42Z"/>
+  <path fill="#454878" d="M3 47L29 16H43L69 47Z"/>
+  <path fill="#fe7050" d="M29 16H43L55 30 41 24 36 33 32 22 17 31Z"/>
+  <path d="M36 12Q42 8 34 8T35 3" stroke="#fff5dc" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="142" y="100" font-size="21" fill="var(--amber)" font-weight="700" text-anchor="start">#01</text>
+  <circle cx="218" cy="93" r="4" fill="var(--amber)"/>
+  <rect x="702" y="62" width="186" height="62" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="716" y="100" font-size="18" fill="var(--amber)" font-weight="700" text-anchor="start">#01</text>
+  <text x="765" y="100" font-size="18" fill="var(--ink)" font-weight="600" text-anchor="start">volcano</text>
+  <path d="M218 169C273 169 266 169 314 169" stroke="var(--violet)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M606 169C650 169 647 169 691 169" stroke="var(--violet)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M683 163l8 6-8 6" stroke="var(--violet)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="32" y="138" width="186" height="62" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <g transform="translate(48 145)">
+  <rect x="0" y="0" width="72" height="48" rx="7" fill="#9cc9fa"/>
+  <rect x="0" y="32" width="72" height="16" rx="6" fill="#68bd9a"/>
+  <path fill="#318576" d="M0 39L17 34 50 42 72 34V42Q72 48 66 48H6Q0 48 0 42Z"/>
+  <path d="M10 19h8m37-6h9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path fill="#c24a61" d="M33 31C10 10 30 4 36 4S62 10 39 31Z"/>
+  <path fill="#ffe4b9" d="M35 31C27 11 31 4 36 4S45 11 37 31Z"/>
+  <rect x="33" y="33" width="6" height="5" rx="1" fill="#654358"/>
+  </g>
+  <text x="142" y="176" font-size="21" fill="var(--violet)" font-weight="700" text-anchor="start">#02</text>
+  <circle cx="218" cy="169" r="4" fill="var(--violet)"/>
+  <rect x="702" y="138" width="186" height="62" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="716" y="176" font-size="18" fill="var(--violet)" font-weight="700" text-anchor="start">#02</text>
+  <text x="765" y="176" font-size="18" fill="var(--ink)" font-weight="600" text-anchor="start">balloon</text>
+  <path d="M218 245C273 245 266 199 314 199" stroke="var(--mint)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M606 199C650 199 647 245 691 245" stroke="var(--mint)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M683 239l8 6-8 6" stroke="var(--mint)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="32" y="214" width="186" height="62" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <g transform="translate(48 221)">
+  <rect x="0" y="0" width="72" height="48" rx="7" fill="#61c69e"/>
+  <path d="M5 38L34 16 66 38" stroke="#bdf1bb" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="36" cy="24" r="19" fill="#fff"/>
+  <path fill="#20334e" d="M36 16L44 22 41 31H31L28 22ZM31 6Q36 4 41 6L36 11ZM17 23L21 13 24 20ZM48 20L51 13 55 23ZM20 34L29 35 29 42ZM43 42L43 35 52 34Z"/>
+  <path d="M36 11V17M23 20L29 22M43 22L49 20M31 30L27 36M41 30L46 37" stroke="#20334e" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="142" y="252" font-size="21" fill="var(--mint)" font-weight="700" text-anchor="start">#03</text>
+  <circle cx="218" cy="245" r="4" fill="var(--mint)"/>
+  <rect x="702" y="214" width="186" height="62" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="716" y="252" font-size="18" fill="var(--mint)" font-weight="700" text-anchor="start">#03</text>
+  <text x="765" y="252" font-size="18" fill="var(--ink)" font-weight="600" text-anchor="start">soccer ball</text>
+  <rect x="314" y="62" width="292" height="214" rx="18" fill="#111f35"/>
+  <rect x="318" y="66" width="284" height="206" rx="15" fill="none" stroke="#32445e"/>
+  <path d="M314 139h28l16 12h33" stroke="#ffbd76" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M606 139h-28l-16 12h-33" stroke="#ffbd76" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M314 169h28l16 0h33" stroke="#b8a5ff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M606 169h-28l-16 0h-33" stroke="#b8a5ff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M314 199h28l16 -12h33" stroke="#63e4bc" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M606 199h-28l-16 -12h-33" stroke="#63e4bc" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="460" y="99" font-size="24" fill="#f3f8ff" font-weight="700" text-anchor="middle">ResNet-18</text>
+  <rect x="390" y="122" width="140" height="94" rx="15" fill="#223853" stroke="#7993ad" stroke-width="1.5"/>
+  <rect x="401" y="133" width="118" height="72" rx="9" fill="#102133" stroke="#61e2ba" stroke-width="1.5"/>
+  <rect x="413" y="145" width="13" height="12" rx="2" fill="#ffbd76"/>
+  <rect x="429" y="145" width="13" height="12" rx="2" fill="#ffbd76"/>
+  <rect x="445" y="145" width="13" height="12" rx="2" fill="#ffbd76"/>
+  <rect x="461" y="145" width="13" height="12" rx="2" fill="#ffbd76"/>
+  <rect x="477" y="145" width="13" height="12" rx="2" fill="#ffbd76"/>
+  <rect x="493" y="145" width="13" height="12" rx="2" fill="#ffbd76"/>
+  <rect x="413" y="163" width="13" height="12" rx="2" fill="#b8a5ff"/>
+  <rect x="429" y="163" width="13" height="12" rx="2" fill="#b8a5ff"/>
+  <rect x="445" y="163" width="13" height="12" rx="2" fill="#b8a5ff"/>
+  <rect x="461" y="163" width="13" height="12" rx="2" fill="#b8a5ff"/>
+  <rect x="477" y="163" width="13" height="12" rx="2" fill="#b8a5ff"/>
+  <rect x="493" y="163" width="13" height="12" rx="2" fill="#b8a5ff"/>
+  <rect x="413" y="181" width="13" height="12" rx="2" fill="#63e4bc"/>
+  <rect x="429" y="181" width="13" height="12" rx="2" fill="#63e4bc"/>
+  <rect x="445" y="181" width="13" height="12" rx="2" fill="#63e4bc"/>
+  <rect x="461" y="181" width="13" height="12" rx="2" fill="#63e4bc"/>
+  <rect x="477" y="181" width="13" height="12" rx="2" fill="#63e4bc"/>
+  <rect x="493" y="181" width="13" height="12" rx="2" fill="#63e4bc"/>
+  <text x="460" y="252" font-size="19" fill="#c7daee" font-weight="500" text-anchor="middle">One model call</text>
+</svg>

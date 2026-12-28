@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="362" viewBox="0 0 420 362" role="img" aria-labelledby="title description">
+  <title id="title">Three photos in one batch</title>
+  <desc id="description">Each job has a separate result.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="420" height="362" rx="18" fill="var(--bg)"/>
+  <text x="210" y="30" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="middle">3 jobs  →  1 batch  →  3 results</text>
+  <rect x="22" y="48" width="112" height="92" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <g transform="translate(42 57)">
+  <rect x="0" y="0" width="72" height="48" rx="7" fill="#ffcb8c"/>
+  <circle cx="52" cy="13" r="9" fill="#ffefcc"/>
+  <path fill="#a5606b" d="M0 39L14 24 30 35 48 30 72 41V43Q72 48 66 48H6Q0 48 0 42Z"/>
+  <path fill="#454878" d="M3 47L29 16H43L69 47Z"/>
+  <path fill="#fe7050" d="M29 16H43L55 30 41 24 36 33 32 22 17 31Z"/>
+  <path d="M36 12Q42 8 34 8T35 3" stroke="#fff5dc" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="78" y="129" font-size="17" fill="var(--amber)" font-weight="700" text-anchor="middle">#01</text>
+  <path d="M78 140V166M78 234V263m-6-6 6 6 6-6" stroke="var(--amber)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="78" cy="140" r="4" fill="var(--amber)"/>
+  <rect x="19" y="274" width="118" height="68" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="78" y="299" font-size="16" fill="var(--amber)" font-weight="700" text-anchor="middle">#01</text>
+  <text x="78" y="325" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="middle">volcano</text>
+  <rect x="154" y="48" width="112" height="92" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <g transform="translate(174 57)">
+  <rect x="0" y="0" width="72" height="48" rx="7" fill="#9cc9fa"/>
+  <rect x="0" y="32" width="72" height="16" rx="6" fill="#68bd9a"/>
+  <path fill="#318576" d="M0 39L17 34 50 42 72 34V42Q72 48 66 48H6Q0 48 0 42Z"/>
+  <path d="M10 19h8m37-6h9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path fill="#c24a61" d="M33 31C10 10 30 4 36 4S62 10 39 31Z"/>
+  <path fill="#ffe4b9" d="M35 31C27 11 31 4 36 4S45 11 37 31Z"/>
+  <rect x="33" y="33" width="6" height="5" rx="1" fill="#654358"/>
+  </g>
+  <text x="210" y="129" font-size="17" fill="var(--violet)" font-weight="700" text-anchor="middle">#02</text>
+  <path d="M210 140V166M210 234V263m-6-6 6 6 6-6" stroke="var(--violet)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="210" cy="140" r="4" fill="var(--violet)"/>
+  <rect x="151" y="274" width="118" height="68" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="210" y="299" font-size="16" fill="var(--violet)" font-weight="700" text-anchor="middle">#02</text>
+  <text x="210" y="325" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="middle">balloon</text>
+  <rect x="286" y="48" width="112" height="92" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <g transform="translate(306 57)">
+  <rect x="0" y="0" width="72" height="48" rx="7" fill="#61c69e"/>
+  <path d="M5 38L34 16 66 38" stroke="#bdf1bb" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="36" cy="24" r="19" fill="#fff"/>
+  <path fill="#20334e" d="M36 16L44 22 41 31H31L28 22ZM31 6Q36 4 41 6L36 11ZM17 23L21 13 24 20ZM48 20L51 13 55 23ZM20 34L29 35 29 42ZM43 42L43 35 52 34Z"/>
+  <path d="M36 11V17M23 20L29 22M43 22L49 20M31 30L27 36M41 30L46 37" stroke="#20334e" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="342" y="129" font-size="17" fill="var(--mint)" font-weight="700" text-anchor="middle">#03</text>
+  <path d="M342 140V166M342 234V263m-6-6 6 6 6-6" stroke="var(--mint)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="342" cy="140" r="4" fill="var(--mint)"/>
+  <rect x="283" y="274" width="118" height="68" rx="12" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="342" y="299" font-size="16" fill="var(--mint)" font-weight="700" text-anchor="middle">#03</text>
+  <text x="342" y="325" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="middle">soccer ball</text>
+  <rect x="20" y="166" width="380" height="68" rx="14" fill="#14223a"/>
+  <text x="210" y="194" font-size="21" fill="#65e4be" font-weight="700" text-anchor="middle">ResNet-18</text>
+  <text x="210" y="218" font-size="16" fill="#f6fcff" font-weight="550" text-anchor="middle">One model call on the GPU</text>
+</svg>

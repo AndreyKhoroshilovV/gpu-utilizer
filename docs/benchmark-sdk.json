@@ -1,0 +1,68 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "python": "3.11.14",
+  "versions": {
+    "grpcio": "1.86.0",
+    "torch": "2.16.0+cu132",
+    "transformers": "5.27.1",
+    "httpx": "0.29.0"
+  },
+  "models": [
+    "resnet18",
+    "superres",
+    "whisper"
+  ],
+  "workers": 3,
+  "batch_size": 16,
+  "microbatch_size": 8,
+  "results": [
+    {
+      "transport": "http",
+      "jobs": 1536,
+      "submit_s": 0.4516,
+      "submit_and_execute_s": 2.3223,
+      "group_get_s": 3.4402,
+      "total_s": 5.7625,
+      "jobs_per_s": 266.55,
+      "batches": 98,
+      "average_batch": 15.67,
+      "gpu_util_during_execution_pct": 61.84
+    },
+    {
+      "transport": "grpc",
+      "jobs": 1536,
+      "submit_s": 0.4287,
+      "submit_and_execute_s": 2.3183,
+      "group_get_s": 0.3639,
+      "total_s": 2.6823,
+      "jobs_per_s": 572.64,
+      "batches": 99,
+      "average_batch": 15.52,
+      "gpu_util_during_execution_pct": 56.53
+    },
+    {
+      "transport": "grpc",
+      "jobs": 1536,
+      "submit_s": 0.4299,
+      "submit_and_execute_s": 2.4077,
+      "group_get_s": 0.4082,
+      "total_s": 2.8159,
+      "jobs_per_s": 545.48,
+      "batches": 100,
+      "average_batch": 15.36,
+      "gpu_util_during_execution_pct": 59.11
+    },
+    {
+      "transport": "http",
+      "jobs": 1536,
+      "submit_s": 0.4147,
+      "submit_and_execute_s": 2.3217,
+      "group_get_s": 3.4238,
+      "total_s": 5.7454,
+      "jobs_per_s": 267.34,
+      "batches": 99,
+      "average_batch": 15.52,
+      "gpu_util_during_execution_pct": 61.08
+    }
+  ]
+}

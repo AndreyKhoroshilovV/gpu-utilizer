@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="110" viewBox="0 0 420 110" role="img" aria-labelledby="title description">
+  <title id="title">square → sum_range → square</title>
+  <desc id="description">3² = 9, 0 + 1 + … + 8 = 36, 36² = 1296.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="420" height="110" rx="18" fill="var(--bg)"/>
+  <path d="M45 54h57m-5-5 5 5-5 5" stroke="var(--muted)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="73" y="24" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="middle" class="code">square</text>
+  <text x="73" y="94" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="middle">3²</text>
+  <path d="M167 54h57m-5-5 5 5-5 5" stroke="var(--muted)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="195" y="24" font-size="17" fill="var(--violet)" font-weight="650" text-anchor="middle" class="code">sum_range</text>
+  <text x="195" y="94" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="middle">0 + … + 8</text>
+  <path d="M287 54h57m-5-5 5 5-5 5" stroke="var(--muted)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="315" y="24" font-size="17" fill="var(--mint)" font-weight="650" text-anchor="middle" class="code">square</text>
+  <text x="315" y="94" font-size="17" fill="var(--ink)" font-weight="600" text-anchor="middle">36²</text>
+  <text x="19" y="61" font-size="20" fill="var(--ink)" font-weight="730" text-anchor="middle">3</text>
+  <text x="131" y="61" font-size="20" fill="var(--ink)" font-weight="730" text-anchor="middle">9</text>
+  <text x="259" y="61" font-size="20" fill="var(--ink)" font-weight="730" text-anchor="middle">36</text>
+  <text x="386" y="61" font-size="20" fill="var(--mint)" font-weight="730" text-anchor="middle">1296</text>
+</svg>

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="383" viewBox="0 0 420 383" role="img" aria-labelledby="title description">
+  <title id="title">ResNet-18  ·  Jobs per second</title>
+  <desc id="description">Three runs per mode.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="420" height="383" rx="18" fill="var(--bg)"/>
+  <text x="18" y="35" font-size="21" fill="var(--ink)" font-weight="700" text-anchor="start">ResNet-18  ·  Jobs per second</text>
+  <circle cx="24" cy="62" r="5" fill="var(--violet)"/>
+  <text x="37" y="68" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="start">Single run</text>
+  <rect x="198" y="56" width="12" height="12" rx="2" fill="var(--mint)"/>
+  <text x="218" y="68" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="start">All runs pooled</text>
+  <path d="M18 88H400" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="18" y="122" font-size="18" fill="var(--ink)" font-weight="600" text-anchor="start">CPython</text>
+  <text x="397" y="122" font-size="19" fill="var(--mint)" font-weight="700" text-anchor="end">265.1 jobs/s</text>
+  <path d="M26 157H394" stroke="var(--grid)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M63.96 157H306.66" stroke="var(--violet)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M306.66 157v-11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="306.66" cy="146" r="5" fill="var(--violet)"/>
+  <path d="M63.96 157v0" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="63.96" cy="157" r="5" fill="var(--violet)"/>
+  <path d="M66.73 157v11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="66.73" cy="168" r="5" fill="var(--violet)"/>
+  <rect x="128.39" y="150" width="14" height="14" rx="2" fill="var(--mint)" stroke="var(--bg)" stroke-width="2"/>
+  <text x="18" y="207" font-size="18" fill="var(--ink)" font-weight="600" text-anchor="start">CPython + mypyc</text>
+  <text x="397" y="207" font-size="19" fill="var(--mint)" font-weight="700" text-anchor="end">271.7 jobs/s</text>
+  <path d="M26 242H394" stroke="var(--grid)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M61.4 242H356.11" stroke="var(--violet)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M61.4 242v-11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="61.4" cy="231" r="5" fill="var(--violet)"/>
+  <path d="M113.55 242v0" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="113.55" cy="242" r="5" fill="var(--violet)"/>
+  <path d="M356.11 242v11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="356.11" cy="253" r="5" fill="var(--violet)"/>
+  <rect x="157.06" y="235" width="14" height="14" rx="2" fill="var(--mint)" stroke="var(--bg)" stroke-width="2"/>
+  <text x="18" y="292" font-size="18" fill="var(--ink)" font-weight="600" text-anchor="start">mypyc + CinderX</text>
+  <text x="397" y="292" font-size="19" fill="var(--mint)" font-weight="700" text-anchor="end">293.1 jobs/s</text>
+  <path d="M26 327H394" stroke="var(--grid)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M77.4 327H374.71" stroke="var(--violet)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M374.71 327v-11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="374.71" cy="316" r="5" fill="var(--violet)"/>
+  <path d="M366.33 327v0" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="366.33" cy="327" r="5" fill="var(--violet)"/>
+  <path d="M77.4 327v11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="77.4" cy="338" r="5" fill="var(--violet)"/>
+  <rect x="249.8" y="320" width="14" height="14" rx="2" fill="var(--mint)" stroke="var(--bg)" stroke-width="2"/>
+  <text x="26" y="365" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">240</text>
+  <text x="113" y="365" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">260</text>
+  <text x="200" y="365" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">280</text>
+  <text x="287" y="365" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">300</text>
+  <text x="374" y="365" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">320</text>
+</svg>

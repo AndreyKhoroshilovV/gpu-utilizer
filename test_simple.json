@@ -1,0 +1,10 @@
+{
+  "task": {
+    "task_type": "inference",
+    "model": "test-model",
+    "priority": 1,
+    "timeout": 30,
+    "memory_estimate": 1024
+  },
+  "input_data": {"test": "data"}
+}

@@ -1,0 +1,13 @@
+{
+  "task": {
+    "task_type": "inference",
+    "model": "resnet50",
+    "priority": 1,
+    "timeout": 30,
+    "memory_estimate": 1024,
+    "batch_size": 1
+  },
+  "input_data": {
+    "image": "test.jpg"
+  }
+}

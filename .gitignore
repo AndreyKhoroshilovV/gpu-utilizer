@@ -1,0 +1,14 @@
+.venv/
+.bench-cache/
+.gpu-artifacts/
+.pytest_cache/
+.coverage
+.coverage.*
+.ruff_cache/
+.mypy_cache/
+.env
+__pycache__/
+*.py[cod]
+*.log
+dist/
+build/

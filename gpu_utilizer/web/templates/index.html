@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPU Utilizer · Operations</title>
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121721'/%3E%3Cpath fill='%235ee7ac' d='M16 4 29 11 16 18 3 11ZM3 15l13 7 13-7v5l-13 7-13-7z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <script defer src="/static/js/ru.js"></script>
+  <script defer src="/static/js/i18n.js"></script>
+  <script defer src="/static/js/diagnostics.js"></script>
+  <script defer src="/static/js/keys.js"></script>
+  <script defer src="/static/js/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="i-overview" viewBox="0 0 24 24"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></symbol>
+    <symbol id="i-jobs" viewBox="0 0 24 24"><path d="M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4 M9 3h6v4H9z M7 12h10M7 16h6"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8z M2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="i-workers" viewBox="0 0 24 24"><path d="M4 3h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm0 11h16a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM7 6.5h.2M7 17.5h.2M11 6.5h6M11 17.5h6"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="i-perf" viewBox="0 0 24 24"><path d="M3 20V4m0 16h18M8 16v-5m5 5V6m5 10V9"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="m9.5 4 .6-2h3.8l.6 2 2 .9 2-.8 2.6 2.7-.8 1.9.9 2 1.4.4v2.8l-1.6.6-1 2 .7 1.7-2.7 2.6-1.9-.8-2 .8-.5 1.2h-3.3l-.5-1.4-2-.9-1.9.7-2.5-2.8.8-1.9-1-2-1.3-.5v-3.1l1.6-.6.9-2-.7-1.9 2.8-2.3 1.8.7z M15.6 12a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 1 1 7.2 0"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5M4 19v-5h5m11-4a8 8 0 0 0-15-2m-1 6a8 8 0 0 0 15 2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14a9 9 0 0 1-10-11 9 9 0 1 0 10 11Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><path d="M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></symbol>
+    <symbol id="i-temp" viewBox="0 0 24 24"><path d="M9 14V5a3 3 0 1 1 6 0v9a5 5 0 1 1-6 0ZM12 10v8M18 5h3m-3 4h2"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="M9 10a6.5 6.5 0 1 1 5 5l-2 2H9v3H6v2H2v-5z"/><circle cx="16" cy="8" r="1.25"/></symbol>
+  </svg>
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="GPU Utilizer home">
+      <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+        <path fill="currentColor" d="M18 1 34 10 18 19 2 10Z"/>
+        <path fill="currentColor" opacity=".8" d="m2 14 16 9 16-9v5L18 28 2 19z"/>
+        <path fill="currentColor" opacity=".5" d="m2 23 16 9 16-9v4l-16 9-16-9z"/>
+      </svg>GPU Utilizer
+    </a>
+    <nav aria-label="Dashboard">
+      <a href="#overview" aria-current="location"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg>Overview</a>
+      <a href="#job-list"><svg class="icon" aria-hidden="true"><use href="#i-jobs"/></svg>Jobs</a>
+      <a href="#queue-list"><svg class="icon" aria-hidden="true"><use href="#i-queue"/></svg>Queues</a>
+      <a href="#worker-list"><svg class="icon" aria-hidden="true"><use href="#i-workers"/></svg>Workers</a>
+      <a href="#diagnostics"><svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg>Diagnostics</a>
+      <a href="#performance-list"><svg class="icon" aria-hidden="true"><use href="#i-perf"/></svg>Performance</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="connection"><span id="health" role="status">Connecting…</span><span id="agents"></span></div>
+      <button id="manage-keys" title="API keys" aria-label="API keys" hidden><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg><span>API keys</span></button>
+      <button id="theme" aria-label="Switch theme"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><span>Light mode</span></button>
+      <button id="settings" title="Settings" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <h1>Overview</h1>
+      <div class="controls">
+        <span id="clock" class="muted"></span>
+        <button id="refresh" title="Refresh" aria-label="Refresh"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        <button class="primary" id="submit-job" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Submit job</button>
+      </div>
+    </header>
+    <p id="notice" role="alert" hidden></p>
+    <div id="overview" hidden>
+      <div id="totals" class="cards"></div>
+      <div class="monitor">
+        <section class="history">
+          <div class="section-title">
+            <h2>GPU telemetry</h2>
+            <div class="controls">
+              <select id="device-filter" aria-label="Device history"></select>
+              <div class="tabs" role="group" aria-label="GPU and model history">
+                <button id="live" aria-pressed="true" title="Last 5 minutes">5m</button>
+                <button id="hour" aria-pressed="false" title="Last hour">1h</button>
+                <button id="day" aria-pressed="false" title="Last 24 hours">24h</button>
+              </div>
+              <button id="expand" title="Expand charts" aria-label="Expand charts" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+            </div>
+          </div>
+          <div class="charts">
+            <article id="activity-chart"></article><article id="vram-chart"></article>
+          </div>
+          <p id="telemetry-note" class="muted" role="status"></p>
+        </section>
+        <section id="devices" aria-label="Devices"></section>
+      </div>
+      <section id="job-list">
+        <div class="section-title">
+          <h2>Jobs <span id="job-count" class="count"></span></h2>
+          <div class="job-filters controls">
+            <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="filter" placeholder="Search jobs" aria-label="Filter by job ID, handler or queue"></label>
+            <select id="state-filter" aria-label="Job status">
+              <option value="">All statuses</option>
+              <option value="pending">pending</option><option value="scheduled">scheduled</option><option value="waiting">waiting</option>
+              <option value="retrying">retrying</option><option value="yielded">yielded</option><option value="queued">queued</option><option value="running">running</option><option value="completed">completed</option>
+              <option value="failed">failed</option><option value="cancelled">cancelled</option><option value="timeout">timeout</option>
+            </select>
+          </div>
+          <div class="controls">
+            <div class="tabs">
+              <button id="recent" aria-pressed="true">Recent</button>
+              <button id="dead" aria-pressed="false" hidden>Dead letter</button>
+            </div>
+            <form class="controls" id="search-group">
+              <input aria-label="Group ID" id="group" placeholder="Group ID" required>
+              <button aria-label="Find group" title="Find group"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
+            </form>
+            <button id="cancel-group" hidden class="danger">Cancel group</button>
+          </div>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Job ID</th><th>Handler</th><th>Queue</th><th>Status</th><th>Priority</th><th>Submitted</th><th>Retries</th><th>Actions</th></tr></thead>
+          <tbody id="jobs"></tbody>
+        </table></div>
+        <div class="pagination" hidden>
+          <span id="page-info" class="muted"></span>
+          <button id="prev">Previous</button><button id="next">Next</button>
+        </div>
+      </section>
+      <section id="queue-list">
+        <div class="section-title"><h2>Priority queues</h2><p class="muted">Average times per attempt</p></div>
+        <div class="scroll"><table>
+          <thead><tr><th>Priority</th><th>Queued</th><th>Running</th><th>Completed</th><th>Failed</th><th>Wait</th><th>Execution</th><th>Actions</th></tr></thead>
+          <tbody id="queues"></tbody>
+        </table></div>
+      </section>
+      <section id="worker-list">
+        <div class="section-title"><h2>Workers</h2><span id="scaling" class="muted"></span></div>
+        <div class="scroll"><table>
+          <thead><tr><th>Worker</th><th>Device</th><th>Status</th><th>Loaded models</th><th>VRAM peak</th><th>Pinned pool</th><th>MPS</th><th>Current task</th><th>Last heartbeat</th></tr></thead>
+          <tbody id="workers"></tbody>
+        </table></div>
+      </section>
+      <section id="diagnostics">
+        <div class="section-title">
+          <h2>Diagnostics</h2>
+          <div class="tabs" role="group" aria-label="Diagnostics">
+            <button data-panel="timings" aria-pressed="true">Timings</button>
+            <button data-panel="blocked" aria-pressed="false">Blocked jobs <span id="blocked-count"></span></button>
+            <button data-panel="handlers" aria-pressed="false">Handlers</button>
+            <button data-panel="models" aria-pressed="false">Model history</button>
+          </div>
+        </div>
+        <div id="incidents"></div>
+        <div id="timings-panel">
+          <div class="split">
+            <article id="timings"></article><article id="memory-stats"></article>
+          </div>
+          <p class="muted">Cumulative measurements across agents. Stages may overlap. Bar lengths are relative to the longest stage.</p>
+        </div>
+        <div id="blocked-panel" hidden>
+          <p id="block-reasons"></p>
+          <div class="scroll"><table>
+            <thead><tr><th>Agent</th><th>Job ID</th><th>Handler</th><th>Queue</th><th>Reason for waiting</th></tr></thead>
+            <tbody id="blocked"></tbody>
+          </table></div>
+          <p class="muted">Latest scheduling pass · up to 32 examples per agent. A different agent may already be processing the job.</p>
+        </div>
+        <div id="handlers-panel" hidden>
+          <div class="scroll"><table>
+            <thead><tr><th>Handler</th><th>Agents</th><th>Batch samples</th><th>Mean batch</th><th>Mean batch time</th><th>Est. items/s</th><th>Peak VRAM</th></tr></thead>
+            <tbody id="handlers"></tbody>
+          </table></div>
+          <p class="muted">Successful batch profiles weighted by sample count. Service rate per process excludes cold loads.</p>
+        </div>
+        <div id="models-panel" hidden>
+          <p id="model-range" class="muted"></p>
+          <div class="scroll"><table>
+            <thead><tr><th>Time</th><th>Action</th><th>Model</th><th>Version</th><th>Precision</th><th>VRAM</th><th>Load</th><th>Worker</th><th>Device</th></tr></thead>
+            <tbody id="models"></tbody>
+          </table></div>
+        </div>
+      </section>
+      <section id="performance-list">
+        <div class="section-title"><h2>Performance</h2><button id="profiles">View profiles</button></div>
+        <div id="performance"></div>
+      </section>
+    </div>
+  </main>
+  <template id="gpu-art">
+    <svg viewBox="0 0 310 198" class="gpu-art" aria-hidden="true">
+      <defs>
+        <linearGradient id="metal" x2=".7" y2="1">
+          <stop stop-color="#829599"/><stop offset=".18" stop-color="#364451"/>
+          <stop offset=".52" stop-color="#15202b"/><stop offset="1" stop-color="#43505c"/>
+        </linearGradient>
+        <linearGradient id="bevel" x2="1" y2=".6">
+          <stop stop-color="#657785"/><stop offset=".33" stop-color="#2f414c"/>
+          <stop offset=".7" stop-color="#181f2b"/><stop offset="1" stop-color="#475767"/>
+        </linearGradient>
+        <linearGradient id="rotor" x2=".4" y2="1">
+          <stop stop-color="#526371"/><stop offset=".54" stop-color="#28333f"/><stop offset="1" stop-color="#151b25"/>
+        </linearGradient>
+        <path id="blade" d="M-5-9Q-25-24-9-39Q-2-41 7-39Q-14-31 1-10Z" fill="url(#rotor)" stroke="#8193a6" stroke-width=".45"/>
+        <g id="fan">
+          <circle r="45" fill="#0b111c" stroke="#647988" stroke-width="1.5"/>
+          <circle r="42" stroke="#313c4b" fill="#070c11"/>
+          <use href="#blade" transform="rotate(0.00)"/><use href="#blade" transform="rotate(32.73)"/><use href="#blade" transform="rotate(65.45)"/><use href="#blade" transform="rotate(98.18)"/><use href="#blade" transform="rotate(130.91)"/><use href="#blade" transform="rotate(163.64)"/><use href="#blade" transform="rotate(196.36)"/><use href="#blade" transform="rotate(229.09)"/><use href="#blade" transform="rotate(261.82)"/><use href="#blade" transform="rotate(294.55)"/><use href="#blade" transform="rotate(327.27)"/>
+          <circle r="13" fill="#101722" stroke="#576c79" stroke-width="1.5"/>
+          <circle r="10.5" fill="url(#metal)"/>
+          <path d="M-5 4l4-8M-1 4l4-8M3 4l4-8" stroke="#bbfcd8" stroke-width="1.6"/>
+        </g>
+      </defs>
+      <g transform="matrix(1 -.22 .1 .94 40 77)">
+        <path d="M-2 2l-19-20 1 101 21 21" fill="#2f404c" stroke="#6b8190"/>
+        <path d="M-23-20H0l16 17H-5zm2 100 19 18v12L-21 91z" fill="#788895"/>
+        <path d="M-16-3v20l8 7V4zm0 38v14l8 7V42zm0 27v14l8 7V69z" fill="#0a1119" stroke="#899aa4"/>
+        <path d="M21 98h120v10H30l-9-5z" fill="#7c6a48"/>
+        <path d="M30 100v6M33 100v6M36 100v6M39 100v6M42 100v6M45 100v6M48 100v6M51 100v6M54 100v6M57 100v6M60 100v6M63 100v6M66 100v6M69 100v6M72 100v6M75 100v6M78 100v6M81 100v6M84 100v6M87 100v6M90 100v6M93 100v6M96 100v6M99 100v6M102 100v6M105 100v6M108 100v6M111 100v6M114 100v6M117 100v6M120 100v6M123 100v6M126 100v6M129 100v6" stroke="#dab374" stroke-width="1.8"/>
+        <path d="M5 0l-18-17h215l21 17" fill="url(#bevel)" stroke="#708891"/>
+        <path d="M21-13h171l12 11H32z" fill="#151d26"/>
+        <path d="M32 -10l6 6M40 -10l6 6M48 -10l6 6M56 -10l6 6M64 -10l6 6M72 -10l6 6M80 -10l6 6M88 -10l6 6M96 -10l6 6M104 -10l6 6M112 -10l6 6M120 -10l6 6M128 -10l6 6M136 -10l6 6M144 -10l6 6M152 -10l6 6M160 -10l6 6M168 -10l6 6M176 -10l6 6M184 -10l6 6" stroke="#344555" stroke-width="4"/>
+        <path d="M37-15h108" stroke="#70ffbc" stroke-width="2.6"/>
+        <path d="M140-15h5" stroke="#e1fff2" stroke-width="2.5"/>
+        <path d="M6 0h215l9 9v82l-9 9H8l-8-8V8z" fill="url(#metal)" stroke="#90abba"/>
+        <path d="M12 5h79l31 47-31 43H12l-7-7V12zM219 5h-84l-29 46 29 44h84l6-7V12z" fill="#121924" stroke="#4b626e"/>
+        <use href="#fan" x="55" y="50"/><use href="#fan" x="174" y="50"/>
+        <path d="M89 1h16l10 17 10-17h16l-21 36v26l21 36h-16l-10-17-10 17H89l21-36V37z" fill="url(#bevel)" stroke="#6f8393"/>
+        <path d="M95 3l18 33v28L95 96M135 3l-18 33v28l18 32" stroke="#0d131e" stroke-width="2.5" fill="none"/>
+        <path d="M115 33v34M206 94h12l7-7V72" stroke="#76ffc5" stroke-width="2" fill="none"/>
+        <g fill="#0f1822" stroke="#82959c"><circle cx="10" cy="10" r="2"/><circle cx="10" cy="90" r="2"/><circle cx="218" cy="10" r="2"/><circle cx="218" cy="90" r="2"/></g>
+      </g>
+    </svg>
+  </template>
+  <dialog id="submit-dialog" aria-labelledby="job-title">
+    <div class="section-title"><h2 id="job-title">Submit job</h2><button data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <form id="submit-form">
+      <div class="example">
+        <div><b>Test the queue</b><p class="muted">Echo returns your input without using CUDA.</p></div>
+        <button id="example" type="button">Use example</button>
+      </div>
+      <div class="fields">
+        <label>Handler<input name="handler" value="echo" placeholder="Default by task type"></label>
+        <label>Model<input name="model" value="demo" required></label>
+        <label>Task type<select name="task_type">
+          <option value="inference">inference</option><option value="training">training</option><option value="processing">processing</option>
+          <option value="preprocessing">preprocessing</option><option value="custom">custom</option>
+        </select></label>
+        <label>Priority<select name="priority">
+          <option value="0">0 · Realtime</option><option value="1" selected>1 · Interactive</option>
+          <option value="2">2 · Batch</option><option value="3">3 · Background</option>
+          <option value="4">4 · Best effort</option>
+        </select></label>
+        <label>Timeout (s)<input name="timeout" required type="number" min="1" value="30"></label>
+        <label>Memory (MB)<input name="memory_estimate" required type="number" min="0" value="1024"></label>
+      </div>
+      <label>Input · JSON or text<textarea rows="3" name="input_data" placeholder='{"example": true}'></textarea></label>
+      <details>
+        <summary>Scheduling, batching and dependencies</summary>
+        <div class="fields">
+          <label>Task ID<input name="task_id" placeholder="Automatic"></label>
+          <label>Framework<input name="framework" placeholder="pytorch"></label>
+          <label>Queue<input name="queue" value="default"></label>
+          <label>Group ID<input name="group_id"></label>
+          <label>Delay (s)<input name="delay" type="number" min="0" step="any"></label>
+          <label>Repeat every (s)<input name="repeat_every" type="number" min="0.001" step="any"></label>
+          <label>Retries<input name="max_retries" type="number" min="0" max="100" value="3"></label>
+          <label>Batch size<input name="batch_size" type="number" min="1" value="1"></label>
+          <label>Batch key<input name="batch_key"></label>
+          <label>Idempotency key<input name="idempotency_key"></label>
+        </div>
+        <label>Dependencies<input name="depends_on" placeholder="Comma-separated job IDs"></label>
+        <label>Input artifact<input name="input_url" placeholder="artifact://…"></label>
+      </details>
+      <div class="controls end">
+        <button value="wait">Submit and wait</button><button class="primary" value="send">Submit job</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="section-title"><h2 id="settings-title">Settings</h2><button data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="example" id="account">
+      <div><b id="subject"></b><p id="access-method" class="muted"></p></div>
+      <button id="sign-out" hidden>Sign out</button>
+    </div>
+    <label class="language" for="language">
+      <span>Language</span>
+      <select id="language" autocomplete="off">
+        <option value="en" lang="en">English</option>
+        <option value="ru" lang="ru">Русский</option>
+      </select>
+    </label>
+    <p id="mode"></p>
+    <form id="pool-form" hidden>
+      <div class="fields">
+        <label>Scaling<select id="scaling-mode"><option value="auto">Automatic</option><option value="fixed">Fixed</option></select></label>
+        <label>Workers<input type="number" id="fixed-workers" min="0" required></label>
+      </div>
+      <button class="primary">Apply settings</button>
+    </form>
+  </dialog>
+  <dialog id="keys-dialog" aria-labelledby="keys-title">
+    <div class="section-title">
+      <h2 id="keys-title">API keys</h2>
+      <button data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="keys-view">
+      <div class="controls">
+        <p class="muted">Issue a separate key for each integration.</p>
+        <button class="primary" id="new-key"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Create key</button>
+      </div>
+      <div id="key-list" aria-live="polite"></div>
+    </div>
+    <form id="key-form" hidden>
+      <div class="fields">
+        <label>Name<input name="name" maxlength="80" placeholder="e.g. Image pipeline" required pattern=".*\S.*"></label>
+        <div class="expiry">
+          <label>Lifetime<input name="duration" type="number" value="1" min="1" max="365" required></label>
+          <select name="unit" aria-label="Duration unit">
+            <option value="86400">Days</option><option value="3600">Hours</option>
+            <option value="60">Minutes</option><option value="1">Seconds</option>
+          </select>
+        </div>
+      </div>
+      <fieldset>
+        <legend>Permissions</legend>
+        <div class="fields">
+          <label><input type="checkbox" name="scopes" value="jobs:submit" checked><span>Submit jobs<code>jobs:submit</code></span></label>
+          <label><input type="checkbox" name="scopes" value="artifacts:write"><span>Upload artifacts<code>artifacts:write</code></span></label>
+          <label><input type="checkbox" name="scopes" value="jobs:read"><span>Read all jobs<code>jobs:read</code></span></label>
+          <label><input type="checkbox" name="scopes" value="jobs:cancel"><span>Cancel any job<code>jobs:cancel</code></span></label>
+        </div>
+      </fieldset>
+      <p class="muted">Read access includes the dashboard and all job results. Read and cancel permissions apply across all queues.</p>
+      <div class="controls end">
+        <button type="button" id="cancel-key">Back</button>
+        <button type="submit" class="primary">Create key</button>
+      </div>
+    </form>
+    <div id="key-once" hidden>
+      <p>Save this key in a secret manager now. You won’t be able to view it again.</p>
+      <pre id="key-secret" tabindex="0"></pre>
+      <div class="controls">
+        <p id="copy-status" class="muted" role="status"></p>
+        <div class="controls"><button id="copy-key">Copy key</button><button class="primary" id="key-done">Done</button></div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="details" aria-labelledby="detail-title">
+    <div class="section-title"><h2 id="detail-title">Job details</h2><button data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div id="content"></div>
+  </dialog>
+  <output id="toast" hidden></output>
+</body>
+</html>

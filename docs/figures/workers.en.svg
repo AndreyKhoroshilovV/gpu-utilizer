@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="279" viewBox="0 0 920 279" role="img" aria-labelledby="title description">
+  <title id="title">Preloaded queue  ·  1,536 jobs</title>
+  <desc id="description">Three workers averaged 16 jobs per batch. With four workers the average fell to 12.4. Timed after warmup.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="920" height="279" rx="18" fill="var(--bg)"/>
+  <text x="30" y="40" font-size="23" fill="var(--ink)" font-weight="700" text-anchor="start">Preloaded queue  ·  1,536 jobs</text>
+  <text x="890" y="39" font-size="17" fill="var(--muted)" font-weight="650" text-anchor="end">RTX 3070   /   8 GiB</text>
+  <path d="M30 62H890" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="30" y="93" font-size="17" fill="var(--muted)" font-weight="600" text-anchor="start">Workers</text>
+  <text x="228" y="93" font-size="17" fill="var(--muted)" font-weight="600" text-anchor="start">Jobs per second</text>
+  <text x="754" y="93" font-size="17" fill="var(--muted)" font-weight="600" text-anchor="end">Avg. batch</text>
+  <text x="890" y="93" font-size="17" fill="var(--muted)" font-weight="600" text-anchor="end">GPU use, %</text>
+  <text x="30" y="137" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="start">1 unbatched</text>
+  <rect x="228" y="119" width="329" height="22" rx="6" fill="var(--grid)"/>
+  <rect x="228" y="119" width="54.92" height="22" rx="6" fill="var(--blue)"/>
+  <text x="653" y="137" font-size="21" fill="var(--blue)" font-weight="700" text-anchor="end">133.54</text>
+  <text x="754" y="137" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="end">—</text>
+  <text x="890" y="137" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="end">32.91</text>
+  <text x="30" y="191" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="start">3 batched</text>
+  <rect x="228" y="173" width="329" height="22" rx="6" fill="var(--grid)"/>
+  <rect x="228" y="173" width="324.87" height="22" rx="6" fill="var(--mint)"/>
+  <text x="653" y="191" font-size="21" fill="var(--mint)" font-weight="700" text-anchor="end">789.96</text>
+  <text x="754" y="191" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="end">16</text>
+  <text x="890" y="191" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="end">66.92</text>
+  <text x="30" y="245" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="start">4 batched</text>
+  <rect x="228" y="227" width="329" height="22" rx="6" fill="var(--grid)"/>
+  <rect x="228" y="227" width="296.47" height="22" rx="6" fill="var(--violet)"/>
+  <text x="653" y="245" font-size="21" fill="var(--violet)" font-weight="700" text-anchor="end">720.89</text>
+  <text x="754" y="245" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="end">12.4</text>
+  <text x="890" y="245" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="end">54.47</text>
+</svg>

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="313" viewBox="0 0 920 313" role="img" aria-labelledby="title description">
+  <title id="title">ResNet-18  ·  Заданий в секунду</title>
+  <desc id="description">Три прогона на CPython 3.14.11. Общая скорость рассчитана по суммарному времени обработки групп.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="920" height="313" rx="18" fill="var(--bg)"/>
+  <text x="30" y="40" font-size="23" fill="var(--ink)" font-weight="700" text-anchor="start">ResNet-18  ·  Заданий в секунду</text>
+  <circle cx="524" cy="32" r="5" fill="var(--violet)"/>
+  <text x="537" y="38" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="start">Отдельный прогон</text>
+  <rect x="733" y="26" width="12" height="12" rx="2" fill="var(--mint)"/>
+  <text x="754" y="38" font-size="16" fill="var(--muted)" font-weight="500" text-anchor="start">За все прогоны</text>
+  <path d="M30 62H890" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="30" y="92" font-size="16" fill="var(--muted)" font-weight="600" text-anchor="start">Сборка</text>
+  <text x="742" y="92" font-size="16" fill="var(--muted)" font-weight="600" text-anchor="end">Заданий/с</text>
+  <text x="890" y="92" font-size="16" fill="var(--muted)" font-weight="600" text-anchor="end">p95, мс</text>
+  <text x="260" y="92" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">240</text>
+  <path d="M260 108V249" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 5"/>
+  <text x="341.2" y="92" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">260</text>
+  <path d="M341.2 108V249" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 5"/>
+  <text x="422.4" y="92" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">280</text>
+  <path d="M422.4 108V249" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 5"/>
+  <text x="503.6" y="92" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">300</text>
+  <path d="M503.6 108V249" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 5"/>
+  <text x="584.8" y="92" font-size="15" fill="var(--muted)" font-weight="500" text-anchor="middle">320</text>
+  <path d="M584.8 108V249" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 5"/>
+  <text x="30" y="135" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="start">CPython</text>
+  <path d="M295.43 128H521.95" stroke="var(--violet)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M521.95 128v-11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="521.95" cy="117" r="5" fill="var(--violet)"/>
+  <path d="M295.43 128v0" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="295.43" cy="128" r="5" fill="var(--violet)"/>
+  <path d="M298.02 128v11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="298.02" cy="139" r="5" fill="var(--violet)"/>
+  <rect x="355.09" y="121" width="14" height="14" rx="2" fill="var(--mint)" stroke="var(--bg)" stroke-width="2"/>
+  <text x="742" y="135" font-size="22" fill="var(--mint)" font-weight="700" text-anchor="end">265,1</text>
+  <text x="890" y="135" font-size="21" fill="var(--ink)" font-weight="600" text-anchor="end">35,96</text>
+  <text x="30" y="184" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="start">CPython + mypyc</text>
+  <path d="M293.04 177H568.1" stroke="var(--violet)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M293.04 177v-11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="293.04" cy="166" r="5" fill="var(--violet)"/>
+  <path d="M341.71 177v0" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="341.71" cy="177" r="5" fill="var(--violet)"/>
+  <path d="M568.1 177v11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="568.1" cy="188" r="5" fill="var(--violet)"/>
+  <rect x="381.86" y="170" width="14" height="14" rx="2" fill="var(--mint)" stroke="var(--bg)" stroke-width="2"/>
+  <text x="742" y="184" font-size="22" fill="var(--mint)" font-weight="700" text-anchor="end">271,7</text>
+  <text x="890" y="184" font-size="21" fill="var(--ink)" font-weight="600" text-anchor="end">34,57</text>
+  <text x="30" y="233" font-size="20" fill="var(--ink)" font-weight="600" text-anchor="start">mypyc + CinderX</text>
+  <path d="M307.97 226H585.46" stroke="var(--violet)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M585.46 226v-11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="585.46" cy="215" r="5" fill="var(--violet)"/>
+  <path d="M577.64 226v0" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="577.64" cy="226" r="5" fill="var(--violet)"/>
+  <path d="M307.97 226v11" stroke="var(--violet)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="307.97" cy="237" r="5" fill="var(--violet)"/>
+  <rect x="468.41" y="219" width="14" height="14" rx="2" fill="var(--mint)" stroke="var(--bg)" stroke-width="2"/>
+  <text x="742" y="233" font-size="22" fill="var(--mint)" font-weight="700" text-anchor="end">293,1</text>
+  <text x="890" y="233" font-size="21" fill="var(--ink)" font-weight="600" text-anchor="end">33,94</text>
+  <path d="M30 264H890" stroke="var(--edge)" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="30" y="293" font-size="17" fill="var(--muted)" font-weight="500" text-anchor="start">Группы по 256 заданий  ·  p95 для одиночных запросов</text>
+  <text x="890" y="293" font-size="17" fill="var(--muted)" font-weight="650" text-anchor="end">RTX 3070</text>
+</svg>

@@ -1,0 +1,240 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gpu-utilizer"
+dynamic = ["version"]
+description = "Redis-backed GPU jobs with dynamic batching and model-aware scheduling"
+readme = "PYPI.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [
+    {name = "GPU Utilizer contributors"},
+]
+keywords = ["gpu", "cuda", "queue", "scheduler", "ml", "deep-learning"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Typing :: Typed",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: System :: Distributed Computing",
+]
+
+dependencies = [
+    "redis>=8.2.1",
+    "nvidia-ml-py>=12.535.77",  # provides the `pynvml` module
+    "fastapi>=0.168.4",
+    "uvicorn>=0.58.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.16.4",
+    "msgpack>=1.0.5",
+    "httpx>=0.24.0",  # api.client
+    "PyJWT[crypto]>=2.12,<3",  # OIDC, OAuth access tokens and Teleport assertions
+    "grpcio>=1.86.0",
+    "protobuf>=7.35.1,<8",
+    "click>=8.0.0",  # cli
+]
+
+[project.urls]
+Repository = "https://github.com/AndreyKhoroshilovV/gpu-utilizer"
+Documentation = "https://github.com/AndreyKhoroshilovV/gpu-utilizer#quick-start"
+Issues = "https://github.com/AndreyKhoroshilovV/gpu-utilizer/issues"
+
+[project.optional-dependencies]
+cinderx = [
+    "cinderx==2026.12.21.0; python_full_version >= '3.14.5' and python_version < '3.16'",
+]
+# CUDA 12.x, same as the Docker images
+cuda = [
+    "cupy-cuda12x>=12.0.0",
+]
+pytorch = [
+    "torch>=2.0.0",
+    "torchvision>=0.15.0",
+]
+benchmark = [
+    "torch>=2.6.0",
+    "torchvision>=0.21.0",
+    "transformers>=5.27.1,<6",
+    "safetensors>=0.5",
+]
+tensorflow = [
+    "tensorflow>=2.12.0",
+]
+monitoring = [
+    "prometheus-client>=0.27.0",
+    "opentelemetry-api>=1.46.2",
+    "opentelemetry-sdk>=1.46.2",
+]
+
+# Not published with the package; `uv sync` installs "dev" by default.
+[dependency-groups]
+dev = [
+    "grpcio-tools==1.86.0",  # regenerate the gRPC contract
+    "pytest>=7.3.0",
+    "pytest-asyncio>=0.21.0",
+    "httpx2>=2.18.1",  # Starlette TestClient
+    "fakeredis>=2.42.0",
+    "lupa>=2.8",  # Lua scripting in fakeredis
+    "black>=26.12.0",
+    "isort>=5.12.0",
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+# CPU coverage includes numerical checks of the built-in handlers.
+coverage = ["coverage==7.18.1", "numpy>=2"]
+# Build tools stay out of both pure and native runtime dependencies.
+mypyc = ["mypy[mypyc]>=2.5.0", "hatchling>=1.27,<2", "packaging>=24.2"]
+# Keep the standalone JIT benchmark usable with --group cinderx.
+cinderx = [
+    "cinderx==2026.12.21.0; python_full_version >= '3.14.5' and python_version < '3.16'",
+]
+# Manual test scripts in scripts/
+scripts = [
+    "requests>=2.28",
+    "aiohttp>=3.8",
+    "pillow>=13.0.0",
+]
+
+[project.scripts]
+gpu-util = "gpu_utilizer.cli:main"
+gpu-utilizer = "gpu_utilizer.cli:main"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/gpu_utilizer", "/examples", "/scripts", "/tests", "/docs",
+    "/README.md", "/README.ru.md", "/PYPI.md", "/LICENSE",
+    "/CONTRIBUTING.md", "/SECURITY.md", "/SECURITY.ru.md",
+    "/gpu_utilizer_architecture.md", "/gpu_utilizer_architecture.ru.md", "/pyproject.toml", "/uv.lock",
+    "/.python-version", "/.pre-commit-config.yaml", "/.dockerignore", "/.github/workflows/*.yml",
+    "/Dockerfile*", "/docker-compose*.yml",
+]
+
+[tool.hatch.version]
+path = "gpu_utilizer/__init__.py"
+
+# On Windows the default PyPI wheels run on CPU. Keep the CUDA index
+# restricted to the two optional PyTorch packages on x64.
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }]
+torchvision = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }]
+
+[tool.black]
+line-length = 88
+target-version = ['py311']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  # directories
+  \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | build
+  | dist
+)/
+'''
+
+[tool.isort]
+profile = "black"
+multi_line_output = 3
+line_length = 88
+known_first_party = ["gpu_utilizer"]
+
+[tool.mypy]
+exclude = ['gpu_utilizer/api/v1/jobs_pb2']
+python_version = "3.11"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["gpu_utilizer.api.v1.jobs_pb2_grpc"]
+follow_imports = "skip"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+include = ["*.py", "*.pyi", "**/pyproject.toml"]
+# Also exclude Markdown when the editor sends a file directly to Ruff.
+extend-exclude = [
+    ".bench-cache", "gpu_utilizer/api/v1/jobs_pb2*", "*.md", "*.mdx", "*.markdown",
+]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+
+[tool.ruff.format]
+line-ending = "auto"
+
+[tool.ty.environment]
+python-version = "3.11"
+# Support both python -m scripts.<name> and python scripts/<name>.py.
+extra-paths = [".", "scripts"]
+
+[tool.ty.src]
+exclude = [".bench-cache", "gpu_utilizer/api/v1/jobs_pb2*.py", "gpu_utilizer/api/v1/jobs_pb2*.pyi"]
+
+[tool.ty.analysis]
+# A CPU-only development install omits optional native build and ML dependencies.
+allowed-unresolved-imports = [
+    "hatchling.builders.wheel",
+    "torch", "torchvision.**", "PIL", "numpy", "transformers", "spandrel", "diffusers",
+]
+
+[[tool.mypy.overrides]]
+module = [
+    "pynvml.*",
+    "cupy.*",
+    "nvidia.*",
+    "torch.*",
+    "tensorflow.*",
+]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["gpu_utilizer"]
+omit = ["*/gpu_utilizer/api/v1/jobs_pb2*.py"]
+concurrency = ["multiprocessing", "thread"]
+patch = ["subprocess"]
+parallel = true
+
+[tool.coverage.report]
+precision = 1
+fail_under = 90
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+python_functions = ["test_*"]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "--verbose",
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "gpu: marks tests that require GPU hardware",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

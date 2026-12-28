@@ -1,0 +1,74 @@
+{
+  "scenario": "burst",
+  "workers": 2,
+  "python": "3.11.14",
+  "torch": "2.16.0+cu132",
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "inputs": {
+    "resnet18": "seed",
+    "superres": "seed"
+  },
+  "startup_s": 16.78,
+  "page": 128,
+  "worker_queue": {
+    "jobs": 10000,
+    "by_model": {
+      "resnet18": 5000,
+      "superres": 5000
+    },
+    "seconds": 44.7307,
+    "submission_s": 1.5791,
+    "last_commit_s": 44.6586,
+    "page_read_s_sum": 5.5323,
+    "after_last_commit_s": 0.0722,
+    "jobs_per_s": 223.56,
+    "p50_ms": 22375,
+    "p95_ms": 42115,
+    "p99_ms": 43749,
+    "jobs_by_batch_size": {
+      "16": 9984,
+      "8": 16
+    },
+    "sampled_queue_peak": 10000,
+    "timeline": [
+      {
+        "t": 0.0,
+        "completed": 0,
+        "ready": 0,
+        "gpu_pct": 4.0,
+        "vram_mb": 2344
+      }
+    ]
+  },
+  "redis": {
+    "peek_count": 244,
+    "deep_peeks": 0,
+    "max_offset": 0,
+    "lrem": {
+      "calls": 10000,
+      "usec": 30741,
+      "usec_per_call": 3.07,
+      "rejected_calls": 0,
+      "failed_calls": 0
+    },
+    "lrange": {
+      "calls": 241,
+      "usec": 3504,
+      "usec_per_call": 14.54,
+      "rejected_calls": 0,
+      "failed_calls": 0
+    }
+  },
+  "metrics": {
+    "cpu_prepare_seconds": 10.444502,
+    "cpu_finalize_seconds": 0.103223,
+    "transfer_seconds": 0.476816,
+    "gpu_seconds": 11.135264,
+    "pinned_pool_hits": 1246,
+    "pinned_pool_misses": 4,
+    "model_loads": 0,
+    "model_cache_hits": 1250,
+    "oom_count": 0,
+    "process_restarts": 0
+  }
+}

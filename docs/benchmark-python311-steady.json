@@ -1,0 +1,111 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "python": "3.11.14",
+  "driver": "610.88",
+  "versions": {
+    "torch": "2.16.0+cu132",
+    "torchvision": "0.29.2+cu132",
+    "transformers": "5.27.1"
+  },
+  "backend": "redis",
+  "rounds": 512,
+  "results": [
+    {
+      "workers": 1,
+      "jobs_per_worker": {
+        "worker_0_0": 1536
+      },
+      "mode": "serial",
+      "jobs": 1536,
+      "warmup_s": 11.075,
+      "seconds": 11.9231,
+      "jobs_per_s": 128.83,
+      "p50_ms": 5928.37,
+      "p95_ms": 11302.24,
+      "gpu_util_avg_pct": 33.03,
+      "device_used_peak_mib": 2097,
+      "batches": 1536,
+      "model_loads": 0,
+      "model_cache_hits": 1536,
+      "gpu_seconds": 9.6699
+    },
+    {
+      "workers": 2,
+      "jobs_per_worker": {
+        "worker_0_0": 767,
+        "worker_0_1": 769
+      },
+      "mode": "fifo2",
+      "jobs": 1536,
+      "warmup_s": 22.801,
+      "seconds": 10.1968,
+      "jobs_per_s": 150.64,
+      "p50_ms": 5156.97,
+      "p95_ms": 9756.65,
+      "gpu_util_avg_pct": 36.19,
+      "device_used_peak_mib": 2349,
+      "batches": 1536,
+      "model_loads": 0,
+      "model_cache_hits": 1536,
+      "gpu_seconds": 11.4276
+    },
+    {
+      "workers": 1,
+      "jobs_per_worker": {
+        "worker_0_0": 1536
+      },
+      "mode": "event",
+      "jobs": 1536,
+      "warmup_s": 11.352,
+      "seconds": 15.4195,
+      "jobs_per_s": 99.61,
+      "p50_ms": 7460.08,
+      "p95_ms": 14617.29,
+      "gpu_util_avg_pct": 31.71,
+      "device_used_peak_mib": 2098,
+      "batches": 1536,
+      "model_loads": 0,
+      "model_cache_hits": 1536,
+      "gpu_seconds": 9.4684
+    },
+    {
+      "workers": 1,
+      "jobs_per_worker": {
+        "worker_0_0": 1536
+      },
+      "mode": "resident",
+      "jobs": 1536,
+      "warmup_s": 11.223,
+      "seconds": 5.1604,
+      "jobs_per_s": 297.65,
+      "p50_ms": 2616.17,
+      "p95_ms": 4920.39,
+      "gpu_util_avg_pct": 29.49,
+      "device_used_peak_mib": 2261,
+      "batches": 192,
+      "model_loads": 0,
+      "model_cache_hits": 192,
+      "gpu_seconds": 3.5847
+    },
+    {
+      "workers": 2,
+      "jobs_per_worker": {
+        "worker_0_0": 1528,
+        "worker_0_1": 8
+      },
+      "mode": "auto",
+      "jobs": 1536,
+      "warmup_s": 11.323,
+      "seconds": 5.4356,
+      "jobs_per_s": 282.58,
+      "p50_ms": 2640.07,
+      "p95_ms": 5064.38,
+      "gpu_util_avg_pct": 30.23,
+      "device_used_peak_mib": 2564,
+      "batches": 192,
+      "model_loads": 1,
+      "model_cache_hits": 191,
+      "gpu_seconds": 3.6913
+    }
+  ]
+}

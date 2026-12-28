@@ -1,0 +1,52 @@
+{
+  "format": "single-grpc-v1",
+  "version": "0.2.0b1",
+  "config": {
+    "model": "square",
+    "gpu_id": 0,
+    "workers": 1,
+    "in_flight": 1,
+    "jobs": 400,
+    "warmup": 1100,
+    "batch_wait_ms": 5,
+    "adaptive_scheduling": true,
+    "worker_cpu_threads": 1
+  },
+  "environment": {
+    "python": "3.14.11",
+    "implementation": "CPython",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 23 Model 113 Stepping 0, AuthenticAMD",
+    "cpu_count": 24,
+    "monotonic_resolution_s": 1e-07,
+    "redis_server": "8.12.2",
+    "packages": {
+      "grpcio": "1.86.0",
+      "protobuf": "7.37.0",
+      "redis": "8.2.1",
+      "pydantic": "2.14.4"
+    },
+    "mypyc_modules": [
+      "gpu_utilizer.api.wire",
+      "gpu_utilizer.core.admission",
+      "gpu_utilizer.core.capacity",
+      "gpu_utilizer.core.prediction",
+      "gpu_utilizer.core.tuning"
+    ],
+    "cinderx": {
+      "version": "2026.12.21.0",
+      "mode": "required",
+      "scope": "client_server_worker",
+      "enabled": true
+    }
+  },
+  "cinderx": {
+    "compiled_functions": 463,
+    "gpu_utilizer_functions": 97
+  },
+  "latency_ms": {
+    "p50": 9.60105,
+    "p95": 12.5512,
+    "p99": 24.6946
+  }
+}

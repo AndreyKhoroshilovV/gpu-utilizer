@@ -1,0 +1,62 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:50051:50051"
+    environment:
+      HOST: "0.0.0.0"
+      GRPC_HOST: "0.0.0.0"
+      REDIS_URL: redis://redis:6379
+      API_KEY: "${API_KEY:-}"
+      ADMIN_API_KEY: "${ADMIN_API_KEY:-}"
+      ALLOW_UNAUTHENTICATED:
+      AUTH_COOKIE_SECURE:
+      AUTH_SESSION_TTL:
+      OIDC_ISSUER:
+      OIDC_AUDIENCE:
+      OIDC_JWKS_URL:
+      OIDC_CLIENT_ID:
+      OIDC_CLIENT_SECRET:
+      OIDC_REDIRECT_URI:
+      OIDC_SCOPES:
+      OIDC_GROUPS_CLAIM:
+      OIDC_GROUP_SCOPES:
+      TELEPORT_ISSUER:
+      TELEPORT_AUDIENCE:
+      TELEPORT_JWKS_URL:
+      TELEPORT_ROLE_SCOPES:
+      GPU_IDS: '${GPU_IDS:-[0]}'
+      MAX_WORKERS: "${MAX_WORKERS:-2}"
+      MIN_WORKERS: "${MIN_WORKERS:-0}"
+      AUTO_SCALING: "${AUTO_SCALING:-true}"
+      HANDLER_MODULES: '${HANDLER_MODULES:-[]}'
+      MODEL_CACHE_MB: "${MODEL_CACHE_MB:-0}"
+      MODEL_WARMUP: '${MODEL_WARMUP:-{}}'
+      ARTIFACT_ROOT: /app/artifacts
+    volumes:
+      - artifacts:/app/artifacts
+      - ./examples:/app/examples:ro
+      - ./gpu_utilizer:/app/gpu_utilizer:ro
+      - ./tests:/app/tests:ro
+    stop_grace_period: 45s
+
+volumes:
+  redis_data:
+  artifacts:

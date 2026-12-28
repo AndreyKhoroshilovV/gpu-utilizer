@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="528" viewBox="0 0 420 528" role="img" aria-labelledby="title description">
+  <title id="title">Путь задания и результата</title>
+  <desc id="description">Клиент, API, Redis, планировщик, воркер и GPU.</desc>
+  <style>
+    svg { --bg:#f4f7fb; --paper:#fff; --edge:#d1dce7; --grid:#e1e9f1; --ink:#14263b; --muted:#455c74; --mint:#00755f; --teal:#079378; --blue:#225faf; --violet:#7152b4; --amber:#a55213; --wash:#d8f3eb }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#101823; --paper:#1a2636; --edge:#37485b; --grid:#27374b; --ink:#f2f6ff; --muted:#b0c1d5; --mint:#63e4bc; --teal:#54dcb0; --blue:#85bbff; --violet:#b8a5ff; --amber:#ffbd76; --wash:#153a37 }
+    }
+    text { font-family:system-ui, sans-serif; font-variant-numeric:tabular-nums }
+    .code { font-family:ui-monospace, Consolas, monospace }
+  </style>
+  <rect x="0" y="0" width="420" height="528" rx="18" fill="var(--bg)"/>
+  <path d="M22 30h32m-6-6 6 6-6 6" stroke="var(--blue)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="68" y="36" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">Задания</text>
+  <path d="M225 30h-32m6-6-6 6 6 6" stroke="var(--mint)" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="238" y="36" font-size="17" fill="var(--mint)" font-weight="650" text-anchor="start">Результаты</text>
+  <rect x="18" y="55" width="384" height="52" rx="10" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="33" y="87" font-size="17" fill="var(--ink)" font-weight="680" text-anchor="start">Клиент</text>
+  <text x="388" y="87" font-size="16" fill="var(--muted)" font-weight="520" text-anchor="end">SDK · CLI · Панель</text>
+  <path d="M184 112v18m-5-5 5 5 5-5" stroke="var(--blue)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M236 130v-18m-5 5 5-5 5 5" stroke="var(--mint)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="18" y="135" width="384" height="52" rx="10" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="33" y="167" font-size="17" fill="var(--ink)" font-weight="680" text-anchor="start">Сервер API</text>
+  <text x="388" y="167" font-size="16" fill="var(--muted)" font-weight="520" text-anchor="end">gRPC · HTTP</text>
+  <path d="M184 192v18m-5-5 5 5 5-5" stroke="var(--blue)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M236 210v-18m-5 5 5-5 5 5" stroke="var(--mint)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="18" y="215" width="384" height="52" rx="10" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="33" y="247" font-size="17" fill="var(--ink)" font-weight="680" text-anchor="start">Redis</text>
+  <text x="388" y="247" font-size="16" fill="var(--muted)" font-weight="520" text-anchor="end">Задания и результаты</text>
+  <path d="M184 272v18m-5-5 5 5 5-5" stroke="var(--blue)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M236 290v-18m-5 5 5-5 5 5" stroke="var(--mint)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="18" y="295" width="384" height="52" rx="10" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="33" y="327" font-size="17" fill="var(--ink)" font-weight="680" text-anchor="start">Планировщик</text>
+  <text x="388" y="327" font-size="16" fill="var(--muted)" font-weight="520" text-anchor="end">Батчи и память</text>
+  <path d="M184 352v18m-5-5 5 5 5-5" stroke="var(--blue)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M236 370v-18m-5 5 5-5 5 5" stroke="var(--mint)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="18" y="375" width="384" height="52" rx="10" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="33" y="407" font-size="17" fill="var(--ink)" font-weight="680" text-anchor="start">Воркер</text>
+  <text x="388" y="407" font-size="16" fill="var(--muted)" font-weight="520" text-anchor="end">Кеш моделей</text>
+  <path d="M184 432v18m-5-5 5 5 5-5" stroke="var(--blue)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M236 450v-18m-5 5 5-5 5 5" stroke="var(--mint)" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="18" y="455" width="384" height="52" rx="10" fill="var(--paper)" stroke="var(--edge)"/>
+  <text x="33" y="487" font-size="17" fill="var(--ink)" font-weight="680" text-anchor="start">GPU или MIG</text>
+  <text x="388" y="487" font-size="16" fill="var(--muted)" font-weight="520" text-anchor="end">Потоки CUDA</text>
+</svg>

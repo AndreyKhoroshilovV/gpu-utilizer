@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="438" viewBox="0 0 920 438" role="img" aria-labelledby="title description">
+  <title id="title">Путь задания и результата в GPU Utilizer</title>
+  <desc id="description">Клиенты отправляют задания через API в Redis. Планировщик выбирает совместимые задачи для воркера. Результаты возвращаются через Redis и API.</desc>
+  <style>
+    svg { --bg:#f8fafc; --paper:#ffffff; --ink:#14263b; --muted:#465b71; --edge:#c9d6e2; --agent:#edf3fa; --job:#175bb4; --result:#087563; --file:#7752a1 }
+    @media (prefers-color-scheme:dark) {
+      svg { --bg:#111923; --paper:#1c2938; --ink:#eff5ff; --muted:#b7c8db; --edge:#435267; --agent:#152233; --job:#87bcff; --result:#67d8bd; --file:#c7a6fd }
+    }
+    text { font-family:system-ui,sans-serif; font-size:15px; fill:var(--ink); text-anchor:middle }
+    .label { font-size:18px; font-weight:600 }
+    .caption { fill:var(--muted) }
+    .box { fill:var(--paper); stroke:var(--edge); stroke-width:1.3 }
+    .route, .icon { fill:none; stroke-linejoin:round; stroke-linecap:round; stroke-width:2 }
+    .icon { stroke:var(--job) }
+    .job { stroke:var(--job); marker-end:url(#forward) }
+    .return { stroke:var(--result); marker-end:url(#back) }
+    .binary { stroke:var(--file); stroke-dasharray:4 5 }
+    .jobText { fill:var(--job) }
+    .resultText { fill:var(--result) }
+    .fileText { fill:var(--file) }
+    .legend { font-size:14px; font-weight:600; letter-spacing:1.5px; text-anchor:start }
+  </style>
+  <defs>
+    <marker id="forward" orient="auto" markerWidth="8" markerHeight="8" refX="6" refY="4">
+      <path d="M1 1L6 4 1 7" class="route" stroke="var(--job)" stroke-width="1.3"/>
+    </marker>
+    <marker id="back" orient="auto" markerWidth="8" markerHeight="8" refX="6" refY="4">
+      <path d="M1 1L6 4 1 7" class="route" stroke="var(--result)" stroke-width="1.3"/>
+    </marker>
+    <rect id="unit" width="216" height="124" rx="14" class="box"/>
+    <g id="pair" class="route">
+      <path d="M0 -12H90" class="job"/>
+      <path d="M90 12H0" class="return"/>
+    </g>
+  </defs>
+  <rect width="920" height="438" rx="18" fill="var(--bg)"/>
+  <path d="M0 224H920V420Q920 438 902 438H18Q0 438 0 420Z" fill="var(--agent)"/>
+  <text class="legend caption" x="26" y="34">КЛИЕНТЫ И СЕРВИСЫ</text>
+  <text class="legend caption" x="26" y="264">АГЕНТ GPU</text>
+  <text class="caption" text-anchor="start" style="text-anchor:start" x="155" y="264">Встроенный или отдельный</text>
+  <g transform="translate(24 52)">
+    <use href="#unit"/>
+    <g transform="translate(87 16)" class="icon">
+      <rect width="42" height="32" rx="5"/>
+      <path d="M0 9H42M8 15L13 20 8 25M18 25H27M6 4.5H7M12 4.5H13"/>
+    </g>
+    <text class="label" x="108" y="78">Клиенты</text>
+    <text class="caption" x="108" y="102">SDK · CLI · Панель</text>
+  </g>
+  <g transform="translate(352 52)">
+    <use href="#unit"/>
+    <g transform="translate(87 15)" class="icon">
+      <rect width="42" height="14" rx="4"/>
+      <rect y="20" width="42" height="14" rx="4"/>
+      <path d="M7 7H8M13 7H14M7 27H8M13 27H14M26 7H35M26 27H35"/>
+    </g>
+    <text class="label" x="108" y="78">Сервер API</text>
+    <text class="caption" x="108" y="102">gRPC 50051 · HTTP 8000</text>
+  </g>
+  <g transform="translate(680 52)">
+    <use href="#unit"/>
+    <g transform="translate(86 13)" class="icon">
+      <path d="M0 10L22 1 44 10 22 19Z M0 19L22 28 44 19M0 28L22 37 44 28"/>
+    </g>
+    <text class="label" x="108" y="78">Redis</text>
+    <text class="caption" x="108" y="102">Задания · Результаты</text>
+  </g>
+  <use href="#pair" transform="translate(251 114)"/>
+  <use href="#pair" transform="translate(579 114)"/>
+  <text class="jobText" x="296" y="88">Задание</text>
+  <text class="resultText" x="296" y="151">Чтение</text>
+  <text class="jobText" x="624" y="88">В очередь</text>
+  <text class="resultText" x="624" y="151">Сигнал</text>
+  <path d="M460 181V206M460 242V280" class="route binary"/>
+  <rect x="368" y="205" width="184" height="38" rx="19" fill="var(--paper)" stroke="var(--file)"/>
+  <path d="M389 217H396L399 220H409V231H389Z" class="route" stroke="var(--file)"/>
+  <text x="474" y="229" class="fileText">Общие файлы</text>
+  <path d="M772 187V273" class="route job"/>
+  <path d="M804 273V187" class="route return"/>
+  <text x="726" y="235" class="jobText">Аренда</text>
+  <text x="855" y="235" class="resultText">Запись</text>
+  <g transform="translate(680 286)">
+    <use href="#unit"/>
+    <g transform="translate(86 15)" class="icon">
+      <rect width="8" height="8" rx="2"/><rect y="13" width="8" height="8" rx="2"/><rect y="26" width="8" height="8" rx="2"/>
+      <path d="M13 4H21V30H13M13 17H30M26 13L30 17 26 21"/>
+      <rect x="35" y="6" width="10" height="22" rx="3"/>
+    </g>
+    <text class="label" x="108" y="78">Планировщик</text>
+    <text class="caption" x="108" y="102">Батчи · Проверка VRAM</text>
+  </g>
+  <g transform="translate(352 286)">
+    <use href="#unit"/>
+    <g transform="translate(86 16)" class="icon">
+      <rect y="9" width="34" height="24" rx="3"/>
+      <path d="M5 5V4Q5 1 8 1H41Q44 1 44 4V22Q44 25 41 25H39M7 16H27M7 22H19M7 28H23"/>
+    </g>
+    <text class="label" x="108" y="78">Воркеры</text>
+    <text class="caption" x="108" y="102">Кеш моделей в процессе</text>
+  </g>
+  <g transform="translate(24 286)">
+    <use href="#unit"/>
+    <g transform="translate(85 15)" class="icon">
+      <rect x="5" y="3" width="36" height="28" rx="4"/>
+      <path d="M12 3V0M19 3V0M27 3V0M34 3V0M12 31V34M19 31V34M27 31V34M34 31V34M5 10H0M5 17H0M5 24H0M41 10H46M41 17H46M41 24H46M14 10H32V24H14Z"/>
+    </g>
+    <text class="label" x="108" y="78">GPU или MIG</text>
+    <text class="caption" x="108" y="102">Потоки CUDA · VRAM</text>
+  </g>
+  <use href="#pair" transform="translate(341 348) scale(-1 1)"/>
+  <use href="#pair" transform="translate(669 348) scale(-1 1)"/>
+  <text class="jobText" x="296" y="322">Запуск</text>
+  <text class="resultText" x="296" y="385">Выход</text>
+  <text class="jobText" x="624" y="322">Батч</text>
+  <text class="resultText" x="624" y="385">Результат</text>
+</svg>

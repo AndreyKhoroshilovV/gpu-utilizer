@@ -1,0 +1,537 @@
+# GPU Utilizer
+
+[![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
+[![Бета 0.2.0b1](https://img.shields.io/badge/beta-0.2.0b1-7951C4)](gpu_utilizer/__init__.py)
+[![Тесты Windows — 501 прошёл, 1 пропущен](https://img.shields.io/badge/tests-501_passed_%C2%B7_1_skipped-18794E?logo=pytest&logoColor=white)](#что-ещё-не-тестировали)
+[![Покрытие строк 93,4%](https://img.shields.io/badge/coverage-93.4%25-16845E)](docs/ci.ru.md#покрытие-кода)
+[![Проверки Ruff и ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#проверки)
+[![Лицензия MIT](https://img.shields.io/badge/license-MIT-346AAF)](LICENSE)
+
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Redis 7+](https://img.shields.io/badge/Redis-7%2B-B92929?logo=redis&logoColor=white)](#быстрый-запуск)
+[![gRPC](https://img.shields.io/badge/gRPC-167779)](#grpc)
+[![FastAPI](https://img.shields.io/badge/FastAPI-007F72?logo=fastapi&logoColor=white)](gpu_utilizer/api/server.py)
+[![CUDA 12.9 / 13.2](https://img.shields.io/badge/CUDA-12.9_%2F_13.2-477A12?logo=nvidia&logoColor=white)](docs/gpu-execution.ru.md)
+[![PyTorch](https://img.shields.io/badge/PyTorch-C44021?logo=pytorch&logoColor=white)](#реальный-pytorch)
+[![CuPy](https://img.shields.io/badge/CuPy-2876A6)](gpu_utilizer/handlers/builtin.py)
+[![Docker](https://img.shields.io/badge/Docker-146CC2?logo=docker&logoColor=white)](#развёртывание)
+
+**GPU Utilizer** — очередь фоновых задач для Python и видеокарт NVIDIA. Приложение отправляет задания через `.delay()` или `.map()`. Воркеры объединяют совместимые запросы и повторно используют модели в видеопамяти.
+
+![Фотографии, звук и маски изображений поступают из очередей на общую видеокарту](docs/figures/gpu-queue.webp)
+
+[English](README.md) · [Быстрый запуск](#быстрый-запуск) · [Панель](#посмотреть-панель) · [Локальный API](#локальный-api) · [Архитектура](#архитектура) · [Свой обработчик](#свой-обработчик) · [PyTorch](#реальный-pytorch) · [Доступ и SSO](docs/auth.ru.md) · [Замеры](#производительность) · [Проверки](#проверки)
+
+Бету проверили на одной RTX 3070 в Windows и в Linux-контейнере Docker Desktop. [Что ещё не тестировали](#что-ещё-не-тестировали).
+
+## Что такое Sidekiq и зачем здесь очередь
+
+Три человека одновременно загрузили фотографии на сайт. Если обрабатывать снимки по одному, часть GPU может простаивать. Если для каждого запроса загрузить свою копию модели, может закончиться видеопамять.
+
+Сайт ставит в очередь три задания и сразу выдаёт каждому пользователю свой ID. Фоновый процесс (**воркер**) может передать модели все три снимка за один вызов. Такую группу называют **батчем**. Результат каждого задания можно получить отдельно.
+
+<a href="examples/image_tasks.py">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/figures/batching.ru.mobile.svg">
+  <img src="docs/figures/batching.ru.svg" alt="Пример батчинга. Три фотографии попадают в один вызов ResNet-18. По ID 01, 02 и 03 возвращаются три отдельные метки.">
+</picture>
+</a>
+
+[Sidekiq](https://github.com/sidekiq/sidekiq/wiki/The-Basics) — библиотека для Ruby, которая передаёт фоновые задания воркерам через Redis. GPU Utilizer использует ту же схему в Python. При выборе воркера планировщик учитывает, где уже загружена нужная модель и хватит ли свободной видеопамяти. Если памяти мало, задание может остаться в очереди до освобождения ресурсов.
+
+Для редких запросов к уже загруженной модели прямой вызов может быть быстрее. Сравнивайте время ожидания и число готовых результатов в секунду. [В одном из замеров](#производительность) четвёртый воркер даже снизил скорость.
+
+## Быстрый запуск
+
+Установите [бета-версию](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.2.0b1) через pip в виртуальное окружение или добавьте её в проект с uv.
+
+```shell
+python -m pip install "https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/download/v0.2.0b1/gpu_utilizer-0.2.0b1-py3-none-any.whl"
+```
+
+```shell
+uv add "https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/download/v0.2.0b1/gpu_utilizer-0.2.0b1-py3-none-any.whl"
+```
+
+В проекте с uv запускайте команды через `uv run`, например `uv run gpu-util --version`.
+
+Для первого запуска достаточно Python 3.11 или 3.12 и Redis 7+ с Lua. [Команда `gpu-util init`](#запустить-свой-проект-из-wheel) создаёт модуль `tasks.py` с простым примером. Воркер считает квадраты чисел на CPU, поэтому очередь можно попробовать без видеокарты. Задания для [классификации фотографий на GPU](#реальный-pytorch) отправляются так же.
+
+**По умолчанию доступ к заданиям, панели и документации API закрыт.** Создайте случайный ключ в менеджере паролей, используя печатные символы ASCII без пробелов. В примерах ниже PowerShell 7.1+ запрашивает его через `Read-Host -MaskInput` и сохраняет в `ADMIN_API_KEY` текущего терминала. Для приложения выдайте отдельный клиентский ключ. [Ключи, права, OAuth, OIDC и Teleport](docs/auth.ru.md).
+
+В клиентском терминале с правами `jobs:submit` и `jobs:read` можно запустить такой код.
+
+```python
+from tasks import square
+
+job = square.delay(7)       # Отправляем задание в очередь
+print(job.job_id)           # Этот ID можно сразу вернуть пользователю
+
+print(job.get(timeout=30))  # Ждём до 30 секунд и получаем 49
+
+group = square.map([1, 2, 3, 4])
+print(group.get(timeout=30))  # [1, 4, 9, 16]
+```
+
+В примере `get()` ждёт ответа. На сайте можно сразу вернуть пользователю `job.job_id` и по этому идентификатору позже [проверить статус или получить результат](#задания-и-группы).
+
+### Посмотреть панель
+
+Из корня репозитория установите зависимости с помощью [uv](https://docs.astral.sh/uv/).
+
+```shell
+uv sync --locked
+uv run --no-sync gpu-util --version
+```
+
+Если на `127.0.0.1:6379` ещё нет Redis, поднимите его в отдельном контейнере. Для другого адреса задайте `REDIS_URL`.
+
+```shell
+docker run --rm -d --name gpu-util-demo-redis -p 127.0.0.1:6379:6379 redis:7-alpine
+```
+
+```powershell
+$env:ADMIN_API_KEY = Read-Host -MaskInput 'ADMIN_API_KEY'
+uv run --no-sync gpu-util doctor
+uv run --no-sync gpu-util demo
+```
+
+`demo` запускает локальный HTTP-сервер и одного воркера, который считает квадраты чисел. В панели видны очередь, батчи и результаты. Демо использует отдельное пространство ключей Redis. Если другой агент уже занял GPU 0 в той же базе Redis, выделите демо другую базу. При запуске без браузера передайте `--no-browser`, для смены порта — `--port 8001`.
+
+### Локальный API
+
+[Панель](http://127.0.0.1:8000/) · [Swagger UI](http://127.0.0.1:8000/docs) · [ReDoc](http://127.0.0.1:8000/redoc) · [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) · [Проверка API](http://127.0.0.1:8000/health)
+
+После запуска `gpu-util demo` или `gpu-util serve` войдите в панель и откройте документацию в том же браузере. Для демо используйте ключ администратора. Для просмотра нужно право `jobs:read`. В Swagger UI нажмите **Authorize** и введите клиентский ключ без префикса `Bearer`, чтобы отправлять запросы.
+
+Ссылки ведут на `http://127.0.0.1:8000`. Если вы изменили адрес или порт, используйте свой адрес. В режиме `--grpc-only` веб-страницы недоступны.
+
+Остановите демо через Ctrl+C перед запуском своего сервера. Если Redis больше не нужен, остановите созданный контейнер командой `docker stop gpu-util-demo-redis`.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/dashboard-mobile.png">
+  <img src="docs/dashboard.png" alt="Панель GPU Utilizer с телеметрией RTX 3070 и завершённым заданием echo">
+</picture>
+
+Язык панели можно сменить на странице входа или в **Settings → Language → Русский**. Браузер запомнит выбор.
+
+[На компьютере](docs/dashboard.png) · [На телефоне](docs/dashboard-mobile.png) · [Как читать показатели](docs/dashboard.ru.md)
+
+### Запустить свой проект из wheel
+
+После [установки пакета](#быстрый-запуск) активируйте виртуальное окружение. Для создания проекта достаточно самого wheel.
+
+```powershell
+gpu-util init my_queue
+Set-Location my_queue
+(Get-Content .env.example) -replace '^ALLOW_UNAUTHENTICATED=true$', 'ALLOW_UNAUTHENTICATED=false' | Set-Content .env
+```
+
+В Bash перейдите в каталог командой `cd my_queue` и выполните `sed 's/^ALLOW_UNAUTHENTICATED=true$/ALLOW_UNAUTHENTICATED=false/' .env.example > .env`. Для ввода секретов используйте `read -rs ADMIN_API_KEY` и затем `export ADMIN_API_KEY`.
+
+В `my_queue` появятся `tasks.py`, `client.py`, `.env.example` и `docker-compose.yml`. Если Redis ещё не запущен, выполните `docker compose up -d --wait` из этой папки. Запускайте Python из неё же, чтобы воркер мог импортировать `tasks`.
+
+```powershell
+$env:ADMIN_API_KEY = Read-Host -MaskInput 'ADMIN_API_KEY'
+python -m gpu_utilizer.cli doctor
+python -m gpu_utilizer.cli serve
+```
+
+Во втором терминале откройте `my_queue` и активируйте то же окружение. Введите тот же ключ администратора для выпуска клиентских ключей. Команда `issue` возвращает секрет в поле `key` только один раз. По умолчанию ключ действует сутки.
+
+```powershell
+$env:ADMIN_API_KEY = Read-Host -MaskInput 'ADMIN_API_KEY'
+$env:API_KEY = (gpu-util admin keys issue --name sender --scope jobs:submit | ConvertFrom-Json).key
+gpu-util submit --handler numbers.square --data 7 --memory-mb 0
+```
+
+Этот ключ позволяет отправить задание и получить его ID. Для чтения результата выдайте второй ключ с дополнительным правом `jobs:read`.
+
+```powershell
+$env:API_KEY = (gpu-util admin keys issue --name client --scope jobs:submit --scope jobs:read | ConvertFrom-Json).key
+$env:ADMIN_API_KEY = $null
+python client.py
+```
+
+Ожидаемый результат — `[1, 4, 9, 16]`. Чтобы подключить свой обработчик, измените `tasks.py` и перезапустите сервер.
+
+### Локальная разработка без входа
+
+Только на изолированной машине с привязкой к `127.0.0.1` можно явно разрешить доступ без входа. Для проекта из `gpu-util init` скопируйте `.env.example` в `.env` и оставьте `ALLOW_UNAUTHENTICATED=true`. Для демо в чистом терминале без ключей и SSO выполните следующие команды.
+
+```powershell
+$env:ALLOW_UNAUTHENTICATED = 'true'
+gpu-util demo
+$env:ALLOW_UNAUTHENTICATED = $null
+```
+
+В Bash достаточно `ALLOW_UNAUTHENTICATED=true gpu-util demo`. Любой, кто подключится к серверу в этом режиме, сможет управлять очередью. Управление ключами отключено. Перед настройкой ключей или SSO удалите флаг из окружения и `.env` либо задайте `false`.
+
+### Бинарная сборка и CinderX
+
+Для [бинарного wheel](docs/native.ru.md) запустите в корне проекта следующую команду. Нужен компилятор C.
+
+```shell
+uv run --isolated --locked --no-dev --group mypyc python -m scripts.build_native
+```
+
+В `dist/native` появится wheel для выбранного CPython. Пять модулей mypyc отвечают за батчи, назначение задач, прогноз ресурсов, подбор нагрузки и преобразование gRPC-сообщений. Для JIT остальных Python-функций проверена сборка на CPython 3.14.11 с дополнительной зависимостью `[cinderx]`. Установите `GPU_UTILIZER_CINDERX=required` в окружении до запуска процесса. По умолчанию JIT выключен. Проверить режим можно командой `gpu-util doctor --json` из каталога приложения.
+
+<a href="docs/native.ru.md#cuda-на-rtx-3070">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/figures/runtime.ru.mobile.svg">
+  <img src="docs/figures/runtime.ru.svg" alt="ResNet-18 на RTX 3070. CPython обработал 265,1 задания/с, mypyc — 271,7, mypyc с CinderX — 293,1. Точки показывают разброс результатов.">
+</picture>
+</a>
+
+В [трёх сериях с ResNet-18](docs/native.ru.md#cuda-на-rtx-3070) на CPython 3.14.11 гибрид обработал **на 10,5% больше заданий в секунду** по суммарному времени обработки групп. В отдельных сериях прирост составил от 1 до 28%. Медиана одиночного запроса осталась около 31 мс, p95 снизилась с 35,96 до 33,94 мс.
+
+### Примеры из репозитория
+
+Для следующих разделов нужен модуль [examples.jobs](examples/jobs.py) из репозитория. При локальном запуске с Redis на `127.0.0.1:6379` выполните из корня проекта в PowerShell
+
+```powershell
+uv sync --locked
+$env:ADMIN_API_KEY = Read-Host -MaskInput 'ADMIN_API_KEY'
+$env:HANDLER_MODULES = '["examples.jobs"]'
+$env:MAX_WORKERS = '1'
+uv run --no-sync gpu-util serve --host 127.0.0.1
+```
+
+Во втором терминале выдайте ключ для примеров. Загрузка файлов требует права `artifacts:write`, а отмена расписания — `jobs:cancel`.
+
+```powershell
+$env:ADMIN_API_KEY = Read-Host -MaskInput 'ADMIN_API_KEY'
+$env:API_KEY = (uv run --no-sync gpu-util admin keys issue --name examples --scope jobs:submit --scope jobs:read --scope artifacts:write --scope jobs:cancel | ConvertFrom-Json).key
+$env:ADMIN_API_KEY = $null
+uv run --no-sync gpu-util health
+uv run --no-sync gpu-util inference --handler echo --data '{"message":"hello"}'
+uv run --no-sync python -m examples.queue_demo
+```
+
+Для Bash задайте `export HANDLER_MODULES='["examples.jobs"]'` и `export MAX_WORKERS=1`. Передайте значение поля `key` через переменную окружения `API_KEY` только клиенту, чтобы работали срок действия и отзыв ключа.
+
+## Архитектура
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/figures/architecture.ru.mobile.svg">
+  <img src="docs/figures/architecture.ru.svg" alt="Задания идут от клиента через API и Redis к планировщику, воркеру и GPU. Результаты возвращаются в обратном порядке. API и воркер используют общее хранилище файлов.">
+</picture>
+
+1. **Отправка.** [SDK](gpu_utilizer/api/client.py) и CLI передают имя обработчика и данные. [gRPC](gpu_utilizer/api/rpc_server.py) и [HTTP](gpu_utilizer/api/server.py) записывают задания в [общую очередь Redis](gpu_utilizer/core/queue_manager.py) и возвращают их ID.
+2. **Планирование.** [Планировщик](gpu_utilizer/core/scheduler.py) проверяет совместимость запросов, сроки и запас памяти. Он резервирует воркер и получает в Redis аренду с уникальным токеном для каждой попытки.
+3. **Выполнение.** [Пул воркеров](gpu_utilizer/workers/worker_pool.py) передаёт батч дочернему процессу. Одна попытка работает на одной GPU или выделенном экземпляре MIG. [Среда выполнения](gpu_utilizer/workers/runtime.py) готовит входы и вызывает обработчик. [Кеш](gpu_utilizer/memory/residency.py) сохраняет модели между вызовами внутри процесса.
+4. **Результат.** Агент фиксирует результат в Redis по токену попытки. API сообщает клиенту о завершении работы. Для групп SDK восстанавливает порядок входов.
+
+По умолчанию API и агент запускаются вместе. При [раздельном запуске](#развёртывание) они используют общий Redis. Для бинарных данных API и агентам нужен доступ к одному [хранилищу файлов](gpu_utilizer/artifacts.py). В очередь попадают ссылки `artifact://`.
+
+[Как устроены очередь и воркеры](gpu_utilizer_architecture.ru.md) · [Сравнение с Sidekiq, Celery, Triton, Ray и Kubernetes](gpu_utilizer_architecture.ru.md#сравнение-с-другими-решениями)
+
+## Диагностика
+
+| Команда | Что проверяет |
+| --- | --- |
+| `gpu-util --version` | Установленную версию пакета |
+| `gpu-util doctor` | Redis и Lua, gRPC, импорт обработчиков, драйвер NVIDIA, NVML и CUDA |
+| `gpu-util doctor --require-cuda --json` | Те же проверки с обязательной поддержкой CUDA и выводом JSON |
+| `gpu-util benchmark --device cpu` | Сериализацию и разбор заданий без Redis и CUDA |
+| `gpu-util benchmark --device cuda --gpu-id 0` | Умножение матриц на GPU через PyTorch с прогревом и синхронизацией |
+
+`benchmark` измеряет отдельные операции. Для оценки пропускной способности всей очереди используйте [нагрузочные сценарии](docs/load.ru.md). При отсутствии CUDA обычный `doctor` выдаёт предупреждение. При ошибке подключения проверьте `REDIS_URL`, права на Lua и доступность Redis из процесса агента.
+
+## gRPC
+
+`GPUUtilizer()`, декораторы и CLI по умолчанию подключаются к `grpc://127.0.0.1:50051`. Команда `gpu-util serve` поднимает gRPC и HTTP с общей очередью и одним планировщиком. Для панели, [метрик](http://127.0.0.1:8000/metrics) и [документации API](#локальный-api) используется HTTP. В Compose оба порта опубликованы на `127.0.0.1`.
+
+| Режим | Команда запуска | Адрес клиента |
+| --- | --- | --- |
+| gRPC с панелью на порту 8000 | `gpu-util serve --host 127.0.0.1` | `grpc://127.0.0.1:50051` |
+| Только gRPC | `gpu-util serve --grpc-only` | `grpc://127.0.0.1:50051` |
+| Только HTTP | `gpu-util serve --no-grpc --host 127.0.0.1` | `http://127.0.0.1:8000` |
+
+Адрес клиента можно задать через `GPU_UTIL_URL`, параметр `--url` у команды CLI или `GPUUtilizer("grpc://host:50051", api_key=...)`. Для HTTP укажите адрес с `http://` или `https://`. Автоматического переключения на HTTP при ошибках gRPC нет. На сервере `--grpc-host` и `--grpc-port` управляют gRPC независимо от `--host` и `--port`. Режим `--grpc-only` запускает один процесс без перезагрузки. Добавьте `--api-only`, если агент запускается отдельно.
+
+Для TLS укажите серверу `GRPC_CERT_FILE` и `GRPC_KEY_FILE` в формате PEM, а клиенту адрес вида `grpcs://gpu.example.com:50051`. Клиент проверяет сертификат с помощью доверенных корневых сертификатов gRPC. `GPUUtilizer()` берёт ключ из переменной окружения `API_KEY` и передаёт метаданные `authorization: Bearer <ключ>`. При явном адресе передайте также `api_key`. Метод `Health` открыт.
+
+| Диагностика | HTTP | Асинхронный SDK |
+| --- | --- | --- |
+| Доступность | [`/health`](http://127.0.0.1:8000/health) | `await client.health_check()` |
+| Состояние системы | [`/status`](http://127.0.0.1:8000/status) | `await client.get_status()` |
+| Агенты | [`/agents`](http://127.0.0.1:8000/agents) | `await client.get_agents()` |
+| Пул воркеров | [`/scaling`](http://127.0.0.1:8000/scaling) | `await client.get_scaling()` |
+| Настройки сервера | [`/admin/settings`](http://127.0.0.1:8000/admin/settings) | `await client.get_runtime()` |
+| Память | [`/admin/memory`](http://127.0.0.1:8000/admin/memory) | `await client.get_memory()` |
+
+Вызов `await client.get_memory(task_id)` ищет события среди последних 500 заданий. Команды `await client.set_auto_scaling(False)` и `await client.set_workers(3)` применяются только к локальному пулу. При `--api-only` настройки воркеров задаются у агента.
+
+В [контракте gpu_utilizer.v1.Jobs](gpu_utilizer/api/v1/jobs.proto) описаны отправка, ожидание результатов, управление заданиями и очередями, загрузка и скачивание файлов. Поля `*_json` содержат JSON в UTF-8. Для прямого вызова локального сервера с обработчиком `echo` нужны `jobs:submit` и `jobs:read`.
+
+```python
+import os
+import grpc
+from gpu_utilizer.api.v1 import jobs_pb2 as pb, jobs_pb2_grpc
+
+metadata = (("authorization", f"Bearer {os.environ['API_KEY']}"),)
+with grpc.insecure_channel("127.0.0.1:50051") as channel:
+    jobs = jobs_pb2_grpc.JobsStub(channel)
+    request = pb.Submission(task=pb.Task(model="demo", handler="echo"), input_json=b'{"x":1}')
+    job = jobs.Submit(request, metadata=metadata, timeout=5)
+    ids = pb.JobIds(job_ids=[job.job_id])
+    for page in jobs.WatchResults(ids, metadata=metadata, timeout=30):
+        print(page.results)
+```
+
+`GetResults` возвращает уже готовые результаты. `WatchResults` присылает их по мере завершения, по одному на каждый уникальный ID. Сервер слушает уведомления Redis и периодически перепроверяет состояние при потере события. SDK разбивает большие группы по 256 ID, восстанавливает порядок и повторы, соблюдает общий таймаут. Используйте `group.get(timeout=30)` или `await group.aget(timeout=30)`. Лимит сообщения в SDK и на сервере составляет 16 МиБ. Большие бинарные данные передаются потоком по 256 КиБ. См. [сравнение SDK на HTTP и gRPC](docs/benchmark.ru.md#проверка-sdk-через-http-и-grpc).
+
+В пакет входит готовый Python-код для gRPC. Для генерации кода из `jobs.proto` выполните команду в окружении разработки.
+
+```powershell
+uv run --no-sync python -m grpc_tools.protoc -I. --python_out=. --pyi_out=. --grpc_python_out=. gpu_utilizer/api/v1/jobs.proto
+```
+
+## Задания и группы
+
+```python
+from examples.jobs import square, sum_range
+
+one = square.delay(7, priority="interactive", retries=2)
+print(one.get())  # 49
+
+group = square.map(range(16), idempotency_key="run-42")
+print(group.get())  # результаты в порядке входов
+tail = sum_range.perform_in(2, 1000, depends_on=group)
+print(tail.get(), tail.history())
+
+recurring = square.periodic(60, 9)
+recurring.cancel_schedule()  # остановить следующие запуски
+```
+
+`.delay` возвращает `Job`. У него есть `job_id`, `info()`, `result()` с диагностикой, `get()` с данными, `cancel()`, `history()` и `retry()` для ручного перезапуска из DLQ. Для асинхронного исполнения используйте `job = await square.adelay(7)` и `await job.aget()`. `.using(client)` привязывает функцию к конкретному экземпляру `GPUUtilizer`.
+
+```python
+from gpu_utilizer import GPUUtilizer, GPUTask, Priority
+
+with GPUUtilizer() as client:
+    task = GPUTask(model="demo", handler="echo", priority=Priority.BATCH)
+    result = client.submit_and_wait_sync(task, {"item": 1})
+    print(result.job_id, result.queue_time, result.result_data)
+```
+
+Клиент отправляет пакеты до 256 задач на запрос. Если часть уже принята, исключение `SubmissionError` содержит `accepted`. Для повторной отправки используйте тот же ключ идемпотентности с теми же данными. Сообщение с тем же ключом и другим содержимым отклоняется. Укажите агенту `--queues images,urgent` или `QUEUES='["images","urgent"]'`, чтобы он выполнял только выбранные именованные очереди. Без фильтра агент видит все очереди. При выборе воркера учитываются обработчик и ограничения GPU.
+
+### Цепочки, прогресс и отмена
+
+Оператор `>>` передаёт результат одного обработчика следующему. Например, `square` возводит 3 в квадрат, `sum_range` складывает числа от 0 до 8, а последний `square` возвращает 1 296.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/figures/pipeline.mobile.svg">
+  <img src="docs/figures/pipeline.svg" alt="Цепочка обработчиков. Из 3 получаем 9, затем 36 и 1296.">
+</picture>
+
+```python
+from examples.jobs import square, sum_range
+
+pipeline = square >> sum_range >> square
+job = pipeline.delay(3, idempotency_key="pipeline-42")
+print(job.get())  # (0 + ... + 8)² = 1296
+pending = square.map(range(100))
+print(pending.cancel())  # число отменённых задач
+```
+
+В асинхронном приложении используйте `job = await pipeline.adelay(3)` и `async for state in job.events(): ...`. Состояние содержит `progress` при вызовах `ctx.progress(0.5)` в обработчике. Для просмотра в HTTP доступен SSE на `/jobs/{job_id}/events`. [Настройка повторов, вебхуков и конвейеров](docs/operations.ru.md#конвейеры-и-уведомления).
+
+## Свой обработчик
+
+Сохраните функции в импортируемом модуле и добавьте его имя в `HANDLER_MODULES` у агента. Декоратор регистрирует код на стороне воркера. По сети передаются данные и имя обработчика.
+
+```python
+from gpu_utilizer import gpu_task
+
+@gpu_task("numbers.double", max_batch_size=16, max_batch_wait_ms=5, memory_mb=0)
+def double(ctx, values):
+    return [v * 2 for v in values]
+```
+
+* При `max_batch_size=1` функция принимает один объект. При значении больше единицы она получает список даже для одиночного запроса и возвращает по одному результату на каждый вход. Контексты доступны в `ctx.batch`. Синхронные и асинхронные обработчики поддерживаются.
+* Для объединения запросов должны совпадать обработчик, модель, версия, приоритет, ограничения, владелец, формат и другие параметры из [ключа совместимости](gpu_utilizer/core/admission.py). Задайте `batch_key` или `tags` с `shape`, `dtype`, `precision` для разных форматов. Для исключения используйте `allow_batching=False`. `batch_size` описывает содержимое одной заявки.
+* Опциональные `prepare(ctx, data)` и `finalize(ctx, output)` работают на CPU для каждого элемента. С `microbatch_size` меньше полного батча два потока перекрывают подготовку следующей части и выгрузку предыдущей с вычислениями. Загружайте модель в основном обработчике.
+* Возвращайте JSON-совместимые данные или `bytes`. SDK складывает бинарные входы и выходы в `ARTIFACT_ROOT` и передаёт `artifact://…`. `Job.get()` скачивает готовые байты. Для удалённых агентов нужен общий каталог. Загрузка через gRPC и HTTP ограничена `MAX_ARTIFACT_MB`, по умолчанию 512 МиБ. Для автоматической очистки укажите `ARTIFACT_TTL` в секундах. Сервис пропускает файлы, на которые ещё ссылаются задания и результаты.
+* Встроенные `inference`, `training`, `processing`, `preprocessing`, `custom` — синтетические нагрузки CuPy из `uv sync --locked --extra cuda`. Для настоящего инференса указывайте зарегистрированный обработчик, например [vision.classify](examples/image_tasks.py).
+
+[Настройка батчей, CUDA Streams, кеша моделей и MPS](docs/gpu-execution.ru.md) включает [пример спектрального анализа](examples/spectrum.py) без загрузки внешних весов. Для параллельного инференса на независимых частях батча укажите `transfer=True, microbatch_size=4, cuda_streams=2` в `@gpu_task`. По умолчанию вычислительный поток один.
+
+### Реальный PyTorch
+
+При установке через pip сначала выберите сборку PyTorch для своей ОС и драйвера на [сайте PyTorch](https://pytorch.org/get-started/locally/). В wheel GPU Utilizer указаны требования к версиям пакетов. Настройки индекса uv из репозитория действуют только при работе с этим проектом. Для проверенной здесь сборки Windows x64 с CUDA 13.2 в окружении с установленной бетой выполните
+
+```powershell
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
+gpu-util doctor --require-cuda
+```
+
+Для запуска примера из исходников остановите предыдущий сервер и используйте те же два терминала с `ADMIN_API_KEY` на сервере и `API_KEY` на клиенте, что и в [примерах из репозитория](#примеры-из-репозитория). В серверном терминале выполните команды PowerShell.
+
+```powershell
+uv sync --locked --extra pytorch
+$env:HANDLER_MODULES = '["examples.jobs","examples.image_tasks"]'
+$env:MAX_WORKERS = '1'
+$env:MIN_WORKERS = '1'
+$env:MODEL_WARMUP = '{"resnet18":"latest"}'
+uv run --no-sync gpu-util serve --host 127.0.0.1
+```
+
+```python
+from pathlib import Path
+from examples.image_tasks import classify
+
+job = classify.delay(Path("photo.jpg").read_bytes())
+print(job.get())
+```
+
+Декоратор `@gpu_model("resnet18", memory_mb=64)` задаёт функцию загрузки, `ctx.model("resnet18")` возвращает объект в рамках версии и процесса. С `MODEL_WARMUP` каждый процесс вызывает загрузчики при старте и сообщает планировщику, какие модели уже доступны. Веса ResNet-18 могут скачиваться при первом запуске. Заранее поместите их в кеш Torch, если загрузка займёт больше 120 секунд. Для отложенной загрузки уберите `MODEL_WARMUP`.
+
+Предварительная загрузка вызывает только загрузчик, без пробного инференса. Ему доступны версия, устройство и артефакты, `ctx.job_id` равен `None`. Неизвестное имя или сумма заявленных размеров больше заданного бюджета кеша остановят запуск. Воркеры видят назначенную карту как `cuda:0`. Для Windows x64 uv выбирает PyTorch из индекса CUDA 13.2 для опций `pytorch` и `benchmark`. Перед запуском проверьте `torch.cuda.is_available()`. Опция `cuda` устанавливает отдельный стек CuPy для CUDA 12.
+
+Модели можно загружать через `ctx.models.warmup`, закреплять через `pin`, выгружать с `evict` и переносить через `offload` и `restore` для объектов с методом `.to()`. Указывайте явную версию при прямом управлении версионной записью. `MODEL_CACHE_MB` ограничивает сумму заявленных размеров в каждом процессе. Ноль отключает этот лимит. При нехватке пространства учитываются размер, давность, частота использования и время загрузки. У каждого процесса свои веса, поэтому увеличение пула расходует дополнительную VRAM.
+
+`memory_estimate` — рабочая память на заявку в МиБ, `model_memory_mb` — дополнительная память весов при холодной загрузке. Планировщик учитывает NVML, локальные резервы, измеренные пики и `VRAM_RESERVE_MB`. Это оценка допуска. Если обработчик запрашивает больше памяти, возможен OOM. После OOM в батче агент временно уменьшает допустимый размер для этого GPU и вида работы. Проверяйте `telemetry_available`, в режиме без NVML действует условный бюджет для разработки.
+
+### Долгие задачи
+
+Обработчик `@gpu_task("train", resumable=True)` периодически проверяет `ctx.should_yield()`. Для уступки места срочной работе сохраните состояние через `ctx.checkpoint(step=i + 1, progress=fraction)` и верните `ctx.yield_task()`. Новая попытка читает `ctx.task.resume_state` или `ctx.resume_from`. Пример приведён в [sum_range](examples/jobs.py). Сохраняйте веса отдельно и передавайте ссылку. Контрольная точка попадает в очередь при возврате из функции. Произвольные CUDA-ядра нельзя поставить на паузу этим механизмом.
+
+## Развёртывание
+
+Перед запуском API настройте `ADMIN_API_KEY` или [вход через провайдера](docs/auth.ru.md). Для доступа по сети используйте HTTPS и gRPC с TLS. Ограничьте доступ к Redis и запускайте только доверенные обработчики.
+
+* `docker compose up --build` запускает Redis и встроенный GPU-агент с API.
+* `docker compose -f docker-compose.gpu.yml up --build` разделяет API и GPU-агент, общие файлы хранятся в томе `artifacts`.
+* `docker compose -f docker-compose.dev.yml up --build` запускает CPU-вариант. Для примеров установите `HANDLER_MODULES` до запуска. По умолчанию GPU-образ содержит CuPy для CUDA 12. Задайте `GPU_VARIANT=pytorch` для сборки с PyTorch. Добавьте остальные зависимости своих обработчиков в образ.
+* Вручную можно разделить процессы командой `gpu-util serve --api-only` и отдельно запустить `gpu-util agent --agent-id host1 --gpu-ids 0,1`. Все процессы должны видеть один `REDIS_URL` и `NAMESPACE`. Агент регистрирует аренду устройств по UUID или паре имя хоста / индекс. Один агент может владеть несколькими GPU. Задача назначается на одну GPU.
+* Если модель уже обслуживает локальный движок с [API completions](https://docs.vllm.ai/en/stable/serving/online_serving/openai_compatible_server/), запустите `gpu-util llm-agent --base-url http://127.0.0.1:8001/v1 --model local --slots 8`. Используйте `GPUTask(model="local", handler="llm.generate")` и словарь с `prompt`, `max_tokens`. Независимые слоты пополняются при завершении запроса. Объединение токенов выполняет сам движок. Он владеет своей GPU, агент HTTP её не резервирует. Поддерживаются loopback и `LLM_API_KEY`.
+
+Команды CLI, включая `submit`, `history`, `dead`, `retry`, `cancel --schedule` и `admin`, перечислены в `gpu-util --help`. Проверка [`/health`](http://127.0.0.1:8000/health) открыта. Для доступа к [метрикам](http://127.0.0.1:8000/metrics) нужно право `jobs:read`. Идентификаторы пользователя и команды помогают учитывать нагрузку. Они не изолируют задания разных пользователей.
+
+## Настройки и семантика
+
+Параметры сервера задаются в окружении или `.env`. Списки и словари передаются как JSON. [Все параметры и проверки](gpu_utilizer/config/settings.py). По умолчанию HTTP и gRPC слушают только локальные подключения. Статический `API_KEY` даёт клиентские права. Для администрирования нужен отдельный `ADMIN_API_KEY` или право `gpu:admin` у доверенного провайдера.
+
+| Параметр | По умолчанию | Назначение |
+| --- | --- | --- |
+| `HOST`, `PORT` | `127.0.0.1`, 8000 | Адрес HTTP и панели |
+| `REDIS_URL`, `NAMESPACE` | `redis://localhost:6379`, `gpu_utilizer:v2` | Подключение и префикс очереди |
+| `HANDLER_MODULES` | `[]` | Импортируемые модули обработчиков |
+| `ARTIFACT_ROOT`, `MAX_ARTIFACT_MB` | `.gpu-artifacts`, 512 | Общий каталог и лимит загрузки в МиБ |
+| `GRPC_ENABLED`, `GRPC_HOST`, `GRPC_PORT` | true, 127.0.0.1, 50051 | Включение gRPC и адрес сервера |
+| `GRPC_CERT_FILE`, `GRPC_KEY_FILE` | пусто | Цепочка сертификатов и приватный ключ для TLS |
+| `GPU_UTIL_URL` | `grpc://127.0.0.1:50051` | Адрес сервера для SDK и CLI в переменных окружения |
+| `API_KEY`, `ADMIN_API_KEY` | пусто | Статические ключи клиента и администратора на сервере. Если заданы оба, они должны различаться |
+| `ALLOW_UNAUTHENTICATED` | false | Открытый доступ для изолированной локальной разработки |
+| `GPU_IDS`, `MAX_WORKERS`, `MIN_WORKERS` | `[0]`, 4, 0 | Индексы и границы общего пула агента |
+| `AUTO_SCALING` | true | Изменение пула по очереди и доступным ресурсам |
+| `SCALE_DOWN_THRESHOLD` | 5 минут | Простой перед удалением свободного процесса сверх `MIN_WORKERS` |
+| `WORKER_CPU_THREADS` | Из окружения | Потоки OpenMP и MKL на процесс воркера. Для нескольких воркеров на одной GPU [сравните значения 1 и по умолчанию](docs/load.ru.md#профилирование-батчей) |
+| `MODEL_WARMUP` | `{}` | Соответствие имён загрузчиков и версий для каждого процесса |
+| `MODEL_CACHE_MB` | 0 | Лимит заявленного размера моделей на процесс, 0 отключает лимит |
+| `MODEL_CPU_CACHE_MB` | 0 | Лимит оперативной памяти для вытесненных моделей на процесс. 0 отключает автоматический перенос |
+| `MPS_MODE` | inherit | Режим клиента NVIDIA MPS. `auto` проверяет подключение, `required` требует его при запуске |
+| `MPS_PIPE_DIRECTORY`, `MPS_ACTIVE_THREAD_PERCENTAGE` | Из окружения CUDA | Для `auto` и `required` можно указать каталог MPS и предел вычислительных ресурсов воркера от 1 до 100 |
+| `VRAM_RESERVE_MB` | 256 | Резерв свободной памяти на устройство |
+| `SCHEDULING_POLICY` | priority | Строгие приоритеты, `fair_share` с весами 8/4/2/1/1 или `sjf` по времени в пределах класса |
+| `ENABLE_PREEMPTION` | true | Запрос уступки места у возобновляемой задачи |
+| `MAX_QUEUE_SIZE`, `MAX_SCHEDULED_SIZE` | 10000, 10000 | Раздельные лимиты на активные и отложенные задания каждого приоритета |
+| `QUEUES` | все | Список очередей конкретного агента |
+| `ADAPTIVE_SCHEDULING`, `PERSIST_PROFILES`, `PREDICTIVE_WARMUP` | true | Измерения и подбор нагрузки, хранение профилей в Redis, упреждающая загрузка |
+| `STRICT_TELEMETRY` | false | Остановить допуск без достоверной информации о памяти |
+| `MAX_REQUEST_BYTES`, `MAX_RESULT_BYTES` | 16777216, 8388608 | Размер тела запроса и сериализованного результата |
+| `SHARED_MEMORY_THRESHOLD_BYTES` | 1048576 | Порог shared memory для входов дочернего процесса, ноль отключает |
+| `ARTIFACT_TTL` | 0 | Срок хранения невостребованных файлов в секундах, ноль отключает очистку |
+| `USER_LIMIT`, `TEAM_LIMIT`, `PROJECT_LIMIT` | пусто | Одновременные задания по переданному идентификатору |
+| `HANDLER_LIMITS` | `{}` | Лимиты на обработчики, например `{"vision.classify":8}` |
+| `LEASE_TTL`, `REAP_INTERVAL` | 30, 10 с | Аренда попытки и проверка просроченных аренд |
+| `RETRY_BACKOFF` | 1 с | Начальная задержка повторов с ростом до 60 с |
+| `SHUTDOWN_GRACE` | 30 с | Ожидание завершения активных задач при остановке |
+| `RESULT_TTL` | 86400 с | Хранение результата, истории и завершённой идемпотентной заявки |
+| `DEAD_LETTER_QUEUE_SIZE` | 1000 | Ограничение количества записей для ручного повтора |
+
+Получение и завершение защищены атомарными переходами в Redis и токеном попытки. После исчезновения процесса задача возвращается в очередь или в DLQ. Эффекты приложения могут повториться при потере подтверждения. Делайте их идемпотентными, особенно внешние записи. Надёжность данных зависит и от конфигурации Redis. Compose включает AOF. Используйте один Redis primary, Lua-скрипты работают с несколькими ключами.
+
+Период запуска задаётся в секундах. Пропущенные интервалы объединяются в одно срабатывание. Отмена расписания прекращает будущие запуски, а `cancel()` отменяет конкретное задание. При общей GPU-операции отмена одного элемента сохраняет результаты соседей. Ошибка обработчика затрагивает весь вызов. Задачи с отсутствующим обработчиком или превышенными требованиями остаются в очереди до появления подходящего агента, отмены либо проверки дедлайна.
+
+### Модель GPU и ядра CUDA
+
+Статус агента и веб-панель показывают число ядер CUDA. Если драйвер не отдаёт его, агент ищет модель в [справочнике NVIDIA](gpu_utilizer/config/gpu_catalog.py). [Как определяется модель и что значат поля статуса](docs/gpu-catalog.ru.md).
+
+## Производительность
+
+Замеры сделаны на одной GeForce RTX 3070 с 8 ГиБ VRAM. В коротком тесте очередь уже заполнена, в длительном задания поступают непрерывно. У этих двух сценариев разные модели и условия запуска.
+
+### Сколько воркеров запустить
+
+<a href="docs/benchmark-python311-admission.json">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/figures/workers.ru.mobile.svg">
+  <img src="docs/figures/workers.ru.svg" alt="Измерения после прогрева. Один воркер без батчинга обработал 133,54 задачи/с. Три воркера с батчингом обработали 789,96 задачи/с, четыре — 720,89.">
+</picture>
+</a>
+
+В [тесте готовой очереди](docs/benchmark-python311-admission.json) три воркера выполнили **1 536 заданий за 1,94 с** после 33,99 с прогрева. При добавлении четвёртого воркера средний батч уменьшился с 16 до 12,4 задания, а скорость упала на 8,7%. В первом прогоне батчинг был выключен. Для сравнения числа воркеров при одинаковых настройках батчинга смотрите две нижние строки.
+
+Для теста взяли предобученные веса ResNet-18, модели сверхразрешения и энкодера Whisper Tiny. Входные данные синтетические.
+
+### Полчаса непрерывной нагрузки
+
+<a href="docs/load-soak.json">
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/figures/soak.ru.mobile.svg">
+  <img src="docs/figures/soak.ru.svg" alt="Два воркера завершили 19 832 задания. Средняя загрузка GPU составила 74,93%, пик использования видеопамяти — 5 624 МиБ.">
+</picture>
+</a>
+
+В [длительном прогоне](docs/load-soak.json) два воркера обрабатывали запросы к четырём моделям — Whisper Tiny, Real-ESRGAN x4plus, Stable Diffusion Tiny и BiRefNet Lite. За 1 800,45 с с учётом первой загрузки весов все задания завершились без OOM и аварийных перезапусков. NVML учитывает всю карту, включая другие приложения.
+
+### Задержка одного запроса
+
+В [тесте одиночных запросов](docs/latency.ru.md) на Windows с Python 3.11 точный таймер формирования батча снизил медиану ответа ResNet-18 через gRPC с 26,23 до 20,39 мс, p95 с 33,92 до 24,85 мс. По 300 запросов на вариант, один прогретый воркер. В том же отчёте есть команды для проверки регрессий и сравнение версий Python с CinderX. [Микротесты mypyc](docs/mypyc.ru.md) измеряют отдельные функции.
+
+[Методика измерений](docs/benchmark.ru.md) · [Нагрузочные испытания](docs/load.ru.md) · [Внешние модели](docs/external-models.ru.md)
+
+## Что ещё не тестировали
+
+[Проверки с CUDA 13.2 и нагрузочными тестами](docs/ci.ru.md#полный-прогон-с-cuda) запускали на одной RTX 3070 (8 ГиБ).
+
+* **Windows, Redis 8.12.2.** На CPython 3.11.14 успешно завершился 501 тест из 502. [Покрытие строк](docs/ci.ru.md#покрытие-кода) пакета `gpu_utilizer` составило 93,4%. На CPython 3.14.11 с mypyc и CinderX в отдельном наборе из 413 тестов прошли 412, включая [тесты стенда](tests/test_latency_benchmark.py).
+* **Linux в Docker Desktop, Redis 7.0.15.** На CPython 3.11.18 прошли 411 тестов из 413. Проверка запуска клиента MPS вне Linux прошла в Windows и пропущена в контейнере.
+
+Во всех трёх окружениях пропущен [тест на двух физических GPU](tests/test_multi_gpu.py). Некоторые тесты используют имитацию устройств или внешних сервисов.
+
+| Сценарий | Что проверили | Что осталось проверить |
+| --- | --- | --- |
+| Несколько GPU и серверов | API и отдельный агент на одном компьютере | Распределение заданий между физическими картами и между хостами |
+| NVIDIA MIG и MPS | [Выбор раздела и блокировки](tests/test_devices.py) с имитацией драйвера, [поведение клиента MPS](tests/test_mps.py) | Реальное разделение GPU на изолированные части (MIG) и совместную работу процессов через службу MPS на Linux |
+| Контейнеры | Три конфигурации Compose, HTTP и gRPC в образе `api`. В тестовом контейнере с `--gpus all` проверены PyTorch на CUDA 13.2 и все пять обработчиков CuPy на CUDA 12.9 через gRPC | Сборку и запуск готовых образов `pytorch`, `cuda12` и `dev` |
+| Внешние серверы | [Адаптер LLM](tests/test_api_llm.py) и [клиент Triton](tests/test_load_benchmark.py) с имитацией HTTP-ответов | Запросы к реальному серверу языковой модели и к NVIDIA Triton |
+| Авторизация | [Keycloak 26.8.4](docs/auth.ru.md#keycloak) на localhost, вход в Chrome, группы и права, выдача и отзыв ключей, OAuth через HTTP и gRPC. [Тесты JWT](tests/test_identity.py) | Другие провайдеры, внешний HTTPS-прокси и реальный Teleport Application Access |
+| Длительная нагрузка и сбои | [Полчаса работы](docs/load-soak.json), перезапуск одного Redis и падение воркера | Непрерывную работу в течение суток и переключение на резервный сервер Redis |
+
+В [CI](.github/workflows/ci.yml) предусмотрены проверки на Ubuntu с Python 3.11, 3.12, 3.13 и 3.14. Эти задания GitHub Actions для беты ещё не запускались.
+
+## Проверки
+
+Для разработки используйте Python 3.11 или 3.12. `uv sync` устанавливает группу `dev` по умолчанию. При работе с GPU сохраняйте нужный `--extra` в команде синхронизации.
+
+```powershell
+uv sync --locked
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync ty check --error-on-warning
+uv run --no-sync python -m pytest
+$env:GPU_UTILIZER_TEST_REDIS_URL = 'redis://127.0.0.1:6379/15'
+uv run --no-sync python -m pytest -m integration
+```
+
+Для Redis используйте отдельную тестовую базу. Три статические проверки можно запустить командой `uv run --no-sync pre-commit run --all-files`. Для установки хука выполните `uv run --no-sync pre-commit install`. Автоисправление — `uv run --no-sync ruff check --fix .`, затем `uv run --no-sync ruff format .`.
+
+[Архитектура](gpu_utilizer_architecture.ru.md) · [Эксплуатация и SDK](docs/operations.ru.md) · [CI и две GPU](docs/ci.ru.md) · [Как внести изменения](CONTRIBUTING.md) · [Безопасность](SECURITY.ru.md)
+
+Лицензия [MIT](LICENSE).

@@ -1,0 +1,83 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "python": "3.11.14",
+  "driver": "610.88",
+  "versions": {
+    "torch": "2.16.0+cu132",
+    "torchvision": "0.29.2+cu132",
+    "transformers": "5.27.1"
+  },
+  "backend": "redis",
+  "models": [
+    "resnet18",
+    "superres",
+    "whisper"
+  ],
+  "batch_size": 16,
+  "microbatch_size": 8,
+  "rounds": 512,
+  "results": [
+    {
+      "workers": 1,
+      "jobs_per_worker": {
+        "worker_0_0": 1536
+      },
+      "mode": "serial",
+      "jobs": 1536,
+      "warmup_s": 11.277,
+      "seconds": 11.2424,
+      "jobs_per_s": 136.63,
+      "p50_ms": 5671.79,
+      "p95_ms": 10707.79,
+      "gpu_util_avg_pct": 32.59,
+      "device_used_peak_mib": 2120,
+      "batches": 1536,
+      "model_loads": 0,
+      "model_cache_hits": 1536,
+      "gpu_seconds": 9.1639
+    },
+    {
+      "workers": 3,
+      "jobs_per_worker": {
+        "worker_0_0": 513,
+        "worker_0_1": 522,
+        "worker_0_2": 501
+      },
+      "mode": "fixed3",
+      "jobs": 1536,
+      "warmup_s": 34.259,
+      "seconds": 2.0423,
+      "jobs_per_s": 752.08,
+      "p50_ms": 1081.63,
+      "p95_ms": 1948.49,
+      "gpu_util_avg_pct": 52.9,
+      "device_used_peak_mib": 3193,
+      "batches": 98,
+      "model_loads": 0,
+      "model_cache_hits": 195,
+      "gpu_seconds": 4.4667
+    },
+    {
+      "workers": 4,
+      "jobs_per_worker": {
+        "worker_0_2": 461,
+        "worker_0_3": 405,
+        "worker_0_1": 365,
+        "worker_0_0": 305
+      },
+      "mode": "fixed4",
+      "jobs": 1536,
+      "warmup_s": 45.852,
+      "seconds": 4.0054,
+      "jobs_per_s": 383.48,
+      "p50_ms": 1995.43,
+      "p95_ms": 3702.39,
+      "gpu_util_avg_pct": 39.66,
+      "device_used_peak_mib": 3452,
+      "batches": 126,
+      "model_loads": 32,
+      "model_cache_hits": 186,
+      "gpu_seconds": 11.9444
+    }
+  ]
+}
