@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import socket
 import time
@@ -101,6 +102,7 @@ class Flight:
     timed_out: bool = False
     run: asyncio.Task | None = None
     assigned_at: float = field(default_factory=time.monotonic)
+    cancel_timer: asyncio.TimerHandle | None = None
 
     def remaining_ms(self) -> float | None:
         duration = self.plan.completion_ms
@@ -191,7 +193,14 @@ class GPUScheduler:
         consolidation: dict | None = None,
         adaptive_cpu: bool = False,
         cpu_budget: int | None = None,
+        cancellation_grace_period: float = 1.0,
     ):
+        if (
+            not math.isfinite(cancellation_grace_period)
+            or cancellation_grace_period < 0
+        ):
+            raise ValueError("cancellation_grace_period must be finite and nonnegative")
+        self.cancellation_grace_period = cancellation_grace_period
         if scheduling_policy not in {"priority", "fair_share", "sjf"}:
             raise ValueError(f"Unknown scheduling policy {scheduling_policy!r}")
         self.queue_manager = queue_manager
@@ -667,6 +676,7 @@ class GPUScheduler:
                 if (
                     flight.plan.gpu_id != gpu_id
                     or not flight.executing
+                    or flight.cancelled
                     or flight.yielding
                     or len(flight.claims) != 1
                 ):
@@ -1022,6 +1032,7 @@ class GPUScheduler:
     def _can_yield(self) -> bool:
         return self.enable_preemption and any(
             not f.yielding
+            and not f.cancelled
             and len(f.claims) == 1
             and (
                 f.claims[0].task.resumable
@@ -1911,6 +1922,7 @@ class GPUScheduler:
             worker = self._pool.workers[wid]
             if (
                 len(flight.claims) != 1
+                or flight.cancelled
                 or flight.plan.gpu_id in self._pool.draining_gpus
                 or not flight.executing
                 or current.priority <= task.priority
@@ -2133,6 +2145,9 @@ class GPUScheduler:
             finally:
                 worker.task_process.preferred_models = None
                 timer.cancel()
+                if flight.cancel_timer is not None:
+                    flight.cancel_timer.cancel()
+                    flight.cancel_timer = None
                 flight.executing = False
             # Validate the entire reply before any per-job side effects. A
             # reordered reply must never route one user's data to another.
@@ -2382,23 +2397,55 @@ class GPUScheduler:
             lost = await self.queue_manager.lost_attempts(
                 {jid: item[1] for jid, item in active.items()}
             )
+            if not lost:
+                return
+            try:
+                cancelled = await self.queue_manager.cancelled_jobs(lost)
+            except (RedisError, OSError):
+                # The attempt is already fenced. Never continue unowned work
+                # or signal a terminal cancellation without confirmation.
+                cancelled = set()
             for jid in lost:
-                await self._cancel_member(active[jid][0], jid)
+                await self._cancel_member(
+                    active[jid][0], jid, terminal=jid in cancelled
+                )
 
-    async def _cancel_member(self, flight: Flight, job_id: str) -> None:
-        if self._flights.get(flight.plan.worker_id) is not flight:
+    def _force_cancel(self, flight: Flight) -> None:
+        """A timer belongs to one flight, never to the next job on that worker."""
+        wid = flight.plan.worker_id
+        if self._flights.get(wid) is flight and flight.executing:
+            self._pool.workers[wid].interrupt()
+
+    async def _cancel_member(
+        self, flight: Flight, job_id: str, *, terminal: bool = True
+    ) -> None:
+        wid = flight.plan.worker_id
+        if self._flights.get(wid) is not flight or job_id in flight.cancelled:
+            return
+        claim = next((c for c in flight.claims if c.job_id == job_id), None)
+        if claim is None:
             return
         flight.cancelled.add(job_id)
-        # One cancelled request must never kill its batch-mates. Their output
-        # indices stay unchanged. Ignore the cancelled member at commit time.
-        if len(flight.cancelled) == len(flight.claims) and flight.executing:
-            await self._pool.workers[flight.plan.worker_id].cancel()
+        if not flight.executing:
+            return
+        worker = self._pool.workers[wid]
+        if terminal:
+            worker.task_process.cancellation.request(job_id, claim.attempt)
+        # A partial cancellation never terminates the process serving live siblings.
+        if len(flight.cancelled) != len(flight.claims):
+            return
+        if not terminal or not self.cancellation_grace_period:
+            await worker.cancel()
+            return
+        flight.cancel_timer = asyncio.get_running_loop().call_later(
+            self.cancellation_grace_period, self._force_cancel, flight
+        )
 
     async def cancel_job(self, job_id: str) -> bool:
         """Cancel a queued or executing request and notify its worker."""
+        flight = self.running_jobs.get(job_id)
         if not await self.queue_manager.cancel_job(job_id):
             return False
-        flight = self.running_jobs.get(job_id)
         if flight:
             await self._cancel_member(flight, job_id)
         return True

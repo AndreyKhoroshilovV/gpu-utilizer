@@ -587,6 +587,10 @@ class WorkerPool:
         worker = self.workers[worker_id]
         callback = self.progress_callback
         previous = worker.task_process.progress_callback
+        if attempts:
+            worker.task_process.cancellation.begin(
+                (item[0] for item in items), attempts
+            )
         if attempts and callback:
             tokens = attempts.copy()
 
@@ -602,6 +606,8 @@ class WorkerPool:
             else:
                 results = await worker.execute_batch(items)
         finally:
+            if attempts:
+                worker.task_process.cancellation.end()
             worker.task_process.progress_callback = previous
         if len(results) != len(items) or any(
             result.job_id != item[0]

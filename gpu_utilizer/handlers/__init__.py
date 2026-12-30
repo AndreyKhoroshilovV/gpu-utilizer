@@ -218,6 +218,7 @@ class TaskContext:
     _progress_callback: Callable[[str, float], None] | None = field(
         default=None, repr=False
     )
+    _is_cancelled: Callable[[], bool] | None = field(default=None, repr=False)
 
     def progress(self, value: float) -> None:
         """Publish this job's completion fraction. Use ctx.batch for individual lanes."""
@@ -302,6 +303,14 @@ class TaskContext:
     def should_yield(self) -> bool:
         """Check for a cooperative preemption request."""
         return bool(self._yield_event is not None and self._yield_event.is_set())
+
+    def is_cancelled(self) -> bool:
+        """Check terminal cancellation without I/O. Use ctx.batch[i] for one member.
+
+        For a batch callback the outer context reports whether every lane in
+        that invocation is cancelled. Preemption uses should_yield() separately.
+        """
+        return self._is_cancelled is not None and self._is_cancelled()
 
     def checkpoint(self, progress: float | None = None, **state: Any) -> None:
         """Save the state to return if the handler yields."""

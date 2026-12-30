@@ -28,7 +28,11 @@ def sum_range(ctx, end):
     total = state.get("total", 0)
     for i in range(ctx.resume_from, end):
         total += i
-        if i % 10000 == 0 and ctx.should_yield():
-            ctx.checkpoint(step=i + 1, total=total, progress=(i + 1) / end)
-            return ctx.yield_task()
+        if i % 10000 == 0:
+            if ctx.is_cancelled():
+                # Terminal cancellation wins even if a yield was requested earlier.
+                return None
+            if ctx.should_yield():
+                ctx.checkpoint(step=i + 1, total=total, progress=(i + 1) / end)
+                return ctx.yield_task()
     return total

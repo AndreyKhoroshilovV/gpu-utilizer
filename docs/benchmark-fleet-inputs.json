@@ -1,0 +1,53 @@
+{
+  "files": {
+    "mix.json": "a5c63ce4c623d77d45e1750e4252aabefcf92b51231a3cc4ea494fc0f2a5c14d",
+    "whisper-full/test.wav": "66c7fe6b831d519b61c7a28eeb177ff355593b9ffce67ca8fc7f65b8851087fe",
+    "whisper-full/added_tokens.json": "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1",
+    "whisper-full/config.json": "ffdccec4f3211f4c63310f2b7098f309fe70f3952cedc5e4d11e43f5b2379b98",
+    "whisper-full/generation_config.json": "a5d5325911f16e74001a72fa13d6e208eee51548f994646de1f4b4cc8b35b512",
+    "whisper-full/merges.txt": "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
+    "whisper-full/model.safetensors": "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395",
+    "whisper-full/normalizer.json": "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
+    "whisper-full/preprocessor_config.json": "9b5cd03a36fbb8a627c64d98a5b5b126ead95a77720723944487311f0110b666",
+    "whisper-full/special_tokens_map.json": "e67ae3a0aaa99abcd9f187138e12db1f65c16a14761c50ef10eef2c174a7a691",
+    "whisper-full/tokenizer.json": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+    "whisper-full/tokenizer_config.json": "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce",
+    "whisper-full/vocab.json": "8f680bba319e01a653d2e8a5dbc17a9157179e0576e6ce74ce0c06356c6e24f9",
+    "test-input.png": "2314b190c8a089c63e5bb3cda202f7ac745405a4d1e74a1f4ba50ab55aae3600",
+    "realesrgan/RealESRGAN_x4plus.pth": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+    "sd-pipe/prompt.json": "da9472d79452c20b48a8a06dee10bf4d71435e4281420fd61e5ad23a4034c390",
+    "sd-pipe/model_index.json": "0e9bdde535f951ae66163dcd082bd7d297d30746d69d3e2306069143567e86fa",
+    "sd-pipe/feature_extractor/preprocessor_config.json": "6a92b72927bfedcf120f2b794275dc6d01f64b30a3e2830bbe67708670f4afeb",
+    "sd-pipe/safety_checker/config.json": "1805530cd6edc93cf79ce4c24dbb4383bb3cdbd094f4be97b348d8a9d4927a83",
+    "sd-pipe/safety_checker/model.safetensors": "79596c9b7a926a48601263c914128f8ca61faad5f5c7ae75fd024c5601f044f6",
+    "sd-pipe/scheduler/scheduler_config.json": "fe55882453096f1b85775b62f2d47bfa8cf8fbd1c5de114bc4f5719135d8b726",
+    "sd-pipe/text_encoder/config.json": "7cbb779800df70f45984ca5947d85efa22cea72ab250dba4f2c124c922dce871",
+    "sd-pipe/text_encoder/model.safetensors": "9f45c03fb8a436f5540c83b3bc6589a18b61e27522b0bf0b3ec665d379da4052",
+    "sd-pipe/tokenizer/merges.txt": "38e3006b0c2382dc853454c0643ce3d6f62544c7d6ded433d8d15dab639f0b5b",
+    "sd-pipe/tokenizer/special_tokens_map.json": "f8c0d6c39aee3f8431078ef6646567b0aba7f2246e9c54b8b99d55c22b707cbf",
+    "sd-pipe/tokenizer/tokenizer_config.json": "6a2e3d572d851b0c757e185054fc36503bd15e46b7aa68cd4349dbdf5ef346fb",
+    "sd-pipe/tokenizer/vocab.json": "deed2870acb7adaa824e340494181c22d23d31c5331c6263b8fd6a83ef6ab496",
+    "sd-pipe/unet/config.json": "97bb2f43d0ca45685a04ce1cf7fc963853f46da0f7b20f4e093ef5167fe93854",
+    "sd-pipe/unet/diffusion_pytorch_model.safetensors": "c69e435ef37a4e0fe3471d2c9488924bdf534cb51c08e9450420784d53336d73",
+    "sd-pipe/vae/config.json": "04ad0f71190261c731dd6e16f8064c62a8239892801e7a6b5a600e517d10168f",
+    "sd-pipe/vae/diffusion_pytorch_model.safetensors": "c213c835649125fac247c14d88c1dc7ef46468f324c350baa1285cf39e22aee9",
+    "birefnet_lite/birefnet.py": "dbc7b131a1ebe8c6ede17f25bd1ad755d44f4e9b27d503f2a9e103ae2c660bbd",
+    "birefnet_lite/BiRefNet_config.py": "e7b8c2a74f6cea6a59553d517f71d47f2c1d90e670a13416af17c25fe2f3dc52",
+    "birefnet_lite/config.json": "9dc8614fccddd40c601aeadc69b9db6dd820598179b2a2198492e6ffa016a824",
+    "birefnet_lite/model.safetensors": "4417d89795250e698c3cb0ae8df15743810065f646f48a694fdfa7ca052d0815"
+  },
+  "reference": {
+    "asr.json": "f26a1e5df69132b9f286a2d66a6ef71619e79fad8de5303ca3ecfee52fc9fe82",
+    "ref1.npy": "d10fbca3de01f616318e0d698985fc38ab524f334698965d7dea86f0f1566392",
+    "ref2.npy": "b377dc275247d1dd618a0dc19c3821307c79891f4891877148b33be15c28a9fe",
+    "ref3.npy": "361f3ac8f677b062167121ec44f519bd5f1a5965a82356782817e71c0dce4cfc"
+  },
+  "baseline_ms": [
+    138.05729999876348,
+    124.9385999981314,
+    76.97059999918565,
+    177.58329999924172
+  ],
+  "trace_sha256": "0e304405725ca80295fafdb0a804687bf01913e21b2ea3fa213f26ef1a67c929",
+  "trace_gzip_sha256": "b7cda29d90efae60c2ac6adf055c6aae979aebeb2617d81d8d0c268b74d8611d"
+}

@@ -51,6 +51,11 @@ jobs:
           .venv/bin/python -B -m scripts.cluster_benchmark --smoke --trials 10 --output "$RUNNER_TEMP/cluster.json"
           .venv/bin/python -B -m scripts.cluster_recovery
 
+      - name: Verify AOF replay and stale attempt rejection on Linux
+        run: |
+          redis-server --version
+          .venv/bin/python -B -m scripts.fault_recovery --aof-only --output "$RUNNER_TEMP/aof.json"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20

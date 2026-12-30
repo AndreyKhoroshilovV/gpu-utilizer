@@ -122,6 +122,7 @@ class Settings(BaseSettings):
     optimization_file: str | None = ".gpu-utilizer.optimized.json"
     predictive_warmup: bool = True
     enable_preemption: bool = True
+    cancellation_grace_period: float = Field(default=1.0, ge=0, allow_inf_nan=False)
     zombie_timeout: PositiveInt = 300
 
     artifact_root: str = ".gpu-artifacts"
@@ -332,6 +333,7 @@ class Settings(BaseSettings):
         return self.model_dump(
             include={
                 "gpu_hourly_rates",
+                "cancellation_grace_period",
                 "server_id",
                 "device_groups",
                 "device_tenants",

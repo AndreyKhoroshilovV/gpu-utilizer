@@ -34,7 +34,7 @@ Use [Docker Compose](https://github.com/AndreyKhoroshilovV/gpu-utilizer#quick-st
 
 Sign in to the [dashboard](http://127.0.0.1:8000/) and select **Submit job → Use example → Submit and wait**. The `echo` example checks the queue on CPU.
 
-For the Python client or a server outside Docker, install the package in a Python 3.11+ virtual environment with `python -m pip install "gpu-utilizer==0.4.0"` or `uv add "gpu-utilizer==0.4.0"`. To send `@gpu` jobs to the server, set `GPU_UTIL_URL=grpc://127.0.0.1:50051` and `API_KEY` in the client environment. Create a client key with `jobs:submit` and `jobs:read` in the dashboard and register the handler on the workers.
+For the Python client or a server outside Docker, install the package in a Python 3.11+ virtual environment with `python -m pip install "gpu-utilizer==0.4.1"` or `uv add "gpu-utilizer==0.4.1"`. To send `@gpu` jobs to the server, set `GPU_UTIL_URL=grpc://127.0.0.1:50051` and `API_KEY` in the client environment. Create a client key with `jobs:submit` and `jobs:read` in the dashboard and register the handler on the workers.
 
 ## Why queue GPU work?
 
@@ -117,6 +117,12 @@ assert double.map([2, 4, 6]).get(timeout=30) == [4, 8, 12]
 
 When finished, stop the example Redis container with `docker stop gpu-util-demo-redis` if you started it.
 
+### Cancelling long jobs
+
+In a Redis-backed worker, check `ctx.is_cancelled()` between steps and release resources in `finally`. The check reads shared memory. You have `CANCELLATION_GRACE_PERIOD` seconds for cleanup once the agent signals cancellation of the last active member (default 1, set 0 for immediate interruption). The accepted cancellation stays terminal even if the worker returns a value.
+
+Check `ctx.batch[i].is_cancelled()` to skip a single input. Return one entry per input in the original order, using `None` for skipped jobs. Use `ctx.should_yield()` for resumable preemption. See the [handler example](https://github.com/AndreyKhoroshilovV/gpu-utilizer/blob/v0.4.1/examples/jobs.py).
+
 ### Local development without sign-in
 
 Only on an isolated loopback server, copy the starter's `.env.example` to `.env` unchanged to opt into `ALLOW_UNAUTHENTICATED=true`. For the demo, use `ALLOW_UNAUTHENTICATED=true gpu-util demo` in Bash or set `$env:ALLOW_UNAUTHENTICATED = 'true'` before `gpu-util demo` in a fresh PowerShell terminal. Anyone who can reach the server can control the queue. Key management is disabled. Remove this flag before configuring keys or SSO.
@@ -129,7 +135,9 @@ Check your installation with `gpu-util doctor --require-cuda`. Run `gpu-util ben
 
 ## Testing and hardware limits
 
-[CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml) runs CPU tests on Python 3.11–3.14 and exercises the installed package against Redis over gRPC and HTTP. [Hardware tests and limitations](https://github.com/AndreyKhoroshilovV/gpu-utilizer/blob/v0.4.0/docs/ci.md) cover a single RTX 3070. Cluster simulations do not establish throughput on physical multi-GPU servers.
+[Queue measurements](https://github.com/AndreyKhoroshilovV/gpu-utilizer/blob/v0.4.1/docs/queue-measurements.md) · [Four-model comparison](https://github.com/AndreyKhoroshilovV/gpu-utilizer/blob/v0.4.1/docs/load.md) · [Redis recovery drill](https://github.com/AndreyKhoroshilovV/gpu-utilizer/blob/v0.4.1/docs/recovery.md)
+
+[CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml) runs CPU tests on Python 3.11–3.14 and exercises the installed package against Redis over gRPC and HTTP. [Hardware tests and limitations](https://github.com/AndreyKhoroshilovV/gpu-utilizer/blob/v0.4.1/docs/ci.md) cover a single RTX 3070. Cluster simulations do not establish throughput on physical multi-GPU servers.
 
 See `docs/native.md` in the source distribution for the ResNet-18 comparison of CPython 3.14, mypyc and mypyc with CinderX. The native wheel still requires a matching CPython interpreter.
 

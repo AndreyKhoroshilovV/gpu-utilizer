@@ -41,6 +41,7 @@ from ..memory.cuda_graphs import MIB, capture_lock
 from ..memory.residency import ModelManager, model_sizes, model_windows
 from ..models.task import GPUTask, TaskType
 from ..utils.logging_utils import error_message
+from .cancellation import cancellation_probe
 
 if TYPE_CHECKING:
     from ..handlers import RegisteredHandler
@@ -475,6 +476,7 @@ class Runtime:
         self.profile_batches = bool(runtime_config.get("profile_batches"))
         self._previous_end: Any = None
         self.yield_event = yield_event
+        self.cancel_slots: Any = None
         self.pool = _PinnedPool()
         self.compute_streams: list[Any] = []
         self.progress_callback: Callable[[str, float], None] | None = None
@@ -689,7 +691,13 @@ class Runtime:
     ) -> tuple[Entries, Sequence[Any], Any]:
         cuda = _torch_cuda()
         ctx = chunk[0][0]
-        ctx.batch = [entry[0] for entry in chunk]
+        members = [entry[0] for entry in chunk]
+        if len(members) > 1:
+            # The first member can be cancelled while the rest are still active.
+            ctx = replace(
+                ctx, _is_cancelled=lambda: all(c.is_cancelled() for c in members)
+            )
+        ctx.batch = members
         loads = self.models.loads
         lane = lanes[index % len(lanes)] if lanes else None
         with cuda.stream(lane) if lanes else nullcontext():
@@ -915,11 +923,12 @@ class Runtime:
                     _cache=self.models,
                     artifacts=self.artifacts.for_task(validated),
                     _yield_event=self.yield_event,
+                    _is_cancelled=cancellation_probe(self.cancel_slots, index),
                     _progress_callback=self._report,
                 ),
                 data,
             )
-            for job, task, data in items
+            for index, (job, task, data) in enumerate(items)
         ]
         if len(entries) > 1:
             # A replacement child may have a stricter policy than the parent

@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, List, Optional, cast
 from ..utils.cleanup import finish_cleanup
 from ..utils.devices import mig_selector
 from ..utils.logging_utils import error_message
+from .cancellation import CancellationSignals
 from .mps import configure_mps, terminate_client
 from .shared_inputs import SharedInputs
 
@@ -78,6 +79,7 @@ def _child_main(
     yield_event: Event,
     runtime_config: dict | None = None,
     mig_uuid: str | None = None,
+    cancel_slots: Any = None,
 ) -> None:
     try:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -124,6 +126,7 @@ def _child_main(
                     logger.warning("Handler import already initialized Torch inter-op")
         import_ms = 1000 * (time.perf_counter() - imports_started)
         runtime = Runtime(worker_id, gpu_ids, yield_event, runtime_config or {})
+        runtime.cancel_slots = cancel_slots
         send_lock = threading.Lock()
         sent_at: dict[str, float] = {}
 
@@ -257,6 +260,7 @@ class TaskProcess:
         self.startup_ms: dict[str, float] = {}
         self.meta: dict[str, Any] = {}
         self._yield_event: Event | None = None
+        self.cancellation = CancellationSignals()
         self.restarts = 0
         self.started_at: Optional[float] = None
 
@@ -301,6 +305,7 @@ class TaskProcess:
                 self._yield_event,
                 self.runtime_config,
                 self.mig_uuid,
+                self.cancellation.slots,
             ),
             name=f"gpu-worker-{self.worker_id}",
             daemon=True,

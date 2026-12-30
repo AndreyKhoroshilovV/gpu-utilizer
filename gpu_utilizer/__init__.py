@@ -1,6 +1,6 @@
 """Local and Redis-backed GPU jobs with batching and cached models."""
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 from . import acceleration
 from .api.client import GPUUtilizer, Job, JobFailed, JobGroup, Pipeline, SubmissionError

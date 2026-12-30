@@ -663,12 +663,18 @@ class GPUWorker:
         """Signal the handler to yield at its next safe checkpoint."""
         self.task_process.request_yield()
 
-    async def cancel(self) -> None:
-        """Cancel this dispatch, including startup before a replacement has a PID."""
+    def interrupt(self) -> None:
+        """Immediately interrupt this dispatch. TaskProcess reaps the child on cancellation."""
         batch = self._running_batch
         if batch is not None and not self._cancelled:
             self._cancelled = True
             batch.cancel()
+
+    async def cancel(self) -> None:
+        """Cancel this dispatch, including startup before a replacement has a PID."""
+        batch = self._running_batch
+        if batch is not None:
+            self.interrupt()
             await asyncio.wait([batch])
 
     @staticmethod

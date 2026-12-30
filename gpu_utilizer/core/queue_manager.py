@@ -1325,6 +1325,21 @@ class QueueManager:
         # A client can stop reading as soon as it receives the terminal state.
         yield row
 
+    async def cancelled_jobs(self, ids: Iterable[str]) -> set[str]:
+        """Distinguish terminal cancellation from lease loss on a remote agent."""
+        keys = list(ids)
+        if not keys:
+            return set()
+        async with self.db.pipeline(transaction=False) as pipe:
+            for jid in keys:
+                pipe.hget(self.job_key(jid), "status")
+            states = await pipe.execute()
+        return {
+            jid
+            for jid, state in zip(keys, states, strict=True)
+            if state == b"cancelled"
+        }
+
     async def is_cancelled(self, job_id: str, *, attempt: str | None = None) -> bool:
         """Check whether a job or its current attempt has been cancelled."""
         if attempt is not None:
