@@ -25,9 +25,11 @@ from .fleet_analysis import (
     PINS,
     ROOT,
     TARGET,
+    arrival_window,
     arrivals,
     compare,
     digest,
+    offered_count,
     percentile,
     summarize,
     verify_files,
@@ -82,10 +84,11 @@ def valid(row, result, real, remote):
     )
 
 
-async def drive(cluster, rows, real, rate, timeout, route="shared"):
+async def drive(cluster, rows, real, rate, timeout, route="shared", *, window_s=None):
     """Generate from fixed deadlines. Jobs remain in the denominator after any error."""
     seen = set()
     remote = cluster.q is None
+    window = arrival_window(len(rows), rate, window_s)
     start = now()
 
     async def page(group):
@@ -130,7 +133,7 @@ async def drive(cluster, rows, real, rate, timeout, route="shared"):
     try:
         # Never gate the next arrival on submit completion, a result or an idle worker.
         async with (
-            asyncio.timeout(timeout + (len(rows) / rate if rate else 0)),
+            asyncio.timeout(timeout + window),
             asyncio.TaskGroup() as group,
         ):
             step = 1 if rate else 128
@@ -139,9 +142,12 @@ async def drive(cluster, rows, real, rate, timeout, route="shared"):
                 if rate:
                     await asyncio.sleep(max(0, start + due - now()))
                 group.create_task(page(rows[i : i + step]))
+            if rate:
+                # Keep the observer and this trial alive until the last slot ends.
+                await asyncio.sleep(max(0, start + window - now()))
     except TimeoutError:
         pass
-    return max(now() - start, len(rows) / rate if rate else 0)
+    return now() - start
 
 
 async def controls(cluster, real):
@@ -183,8 +189,31 @@ async def monitor(cluster, stats, handles):
         await asyncio.sleep(0.2)
 
 
-async def experiment(cluster, args, n, rate, count, index, first, handles):
+def execution_costs(report, startup_s, gpus, hourly):
+    """Keep process-inclusive cold times separate from the offered-load interval."""
+    elapsed, correct = report["elapsed_s"], report["correct"]
+    first = report["first_result_s"]
+    total = startup_s + elapsed if startup_s is not None else None
+    # All provisioned devices remain allocated even during a single-route control.
+    hours = elapsed * gpus / 3600 if gpus else None
+    unit_hours = hours * 1000 / correct if hours is not None and correct else None
+    return dict(
+        startup_to_first_s=startup_s + first
+        if startup_s is not None and first is not None
+        else None,
+        cold_total_s=total,
+        cold_jobs_s=correct / total if total else None,
+        gpu_hours=hours,
+        gpu_hours_per_1000=unit_hours,
+        cost_per_1000=hourly * unit_hours
+        if hourly is not None and unit_hours is not None
+        else None,
+    )
+
+
+async def experiment(cluster, args, n, rate, count, index, first, handles, launched):
     rows = arrivals(count, rate, args.mix, args.real, args.service_ms, args.multi)
+    window = arrival_window(count, rate, args.seconds)
     trace = digest(rows)
     before = await cluster.snapshots()
     stats = {"rtt": [], "ready": [], "gpu": [[] for _ in handles]}
@@ -198,7 +227,10 @@ async def experiment(cluster, args, n, rate, count, index, first, handles):
     begin = now()
     observer = asyncio.create_task(monitor(cluster, stats, handles))
     try:
-        elapsed = await drive(cluster, rows, args.real, rate, args.drain, route=route)
+        startup = now() - launched if args.start == "cold" else None
+        elapsed = await drive(
+            cluster, rows, args.real, rate, args.drain, route=route, window_s=window
+        )
     finally:
         observer.cancel()
         try:
@@ -206,7 +238,7 @@ async def experiment(cluster, args, n, rate, count, index, first, handles):
         except asyncio.CancelledError:
             pass
     after = await cluster.snapshots()
-    report = summarize(rows, elapsed, rate, args.real)
+    report = summarize(rows, elapsed, rate, args.real, window_s=window)
     report.update(
         agents=n,
         rate=rate,
@@ -215,7 +247,6 @@ async def experiment(cluster, args, n, rate, count, index, first, handles):
         process_start_s=first,
         users=len({x["user"] for x in rows}),
         cohort="warm" if args.start == "warm" else "cold",
-        batch_mean=sum(x.get("batch", 0) for x in rows) / count,
         cache_hits=sum(bool(x.get("hit")) for x in rows),
         first_result_s=min(
             (r["received"] for r in rows if r.get("status") == "ok"), default=None
@@ -231,12 +262,7 @@ async def experiment(cluster, args, n, rate, count, index, first, handles):
     counts = Counter(r["agent"] for r in rows if r.get("status") == "ok")
     report["agents_used"] = {name: counts[name] for name in cluster.names}
     report["workers_at_end"] = [after[a]["workers"] for a in cluster.names]
-    report["gpu_hours"] = elapsed * n / 3600 if args.real else None
-    report["cost_per_1000"] = None
-    if args.real and args.hourly is not None and report["correct"]:
-        report["cost_per_1000"] = (
-            args.hourly * report["gpu_hours"] * 1000 / report["correct"]
-        )
+    report.update(execution_costs(report, startup, n if args.real else 0, args.hourly))
     report["vram_peak_mib"] = [
         max((p["mb"] for p in points if p["mb"] is not None), default=None)
         for points in stats["gpu"]
@@ -409,13 +435,9 @@ async def run(args):
                     if args.start == "warm":
                         await controls(cluster, args.real)
                     for rate, index in chunk:
-                        count = (
-                            round(rate * args.seconds)
-                            if rate and args.seconds
-                            else args.jobs
-                        )
+                        count = offered_count(rate, args.seconds, args.jobs)
                         row = await experiment(
-                            cluster, args, n, rate, count, index, first, handles
+                            cluster, args, n, rate, count, index, first, handles, t
                         )
                         runs.append(row)
                         dump(target, report)
@@ -488,7 +510,9 @@ def main():
     parser.add_argument("--rates", type=float, nargs="+", default=[0.0])
     parser.add_argument("--jobs", type=int)
     parser.add_argument(
-        "--seconds", type=int, help="Use rate × seconds instead of --jobs in open runs"
+        "--seconds",
+        type=int,
+        help="Schedule all arrivals in [0, seconds) for open runs",
     )
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--drain", type=int, default=480)
@@ -525,7 +549,7 @@ def main():
             or r < 0
             or r
             and args.seconds
-            and not 1 <= round(r * args.seconds) <= 10000
+            and not 1 <= offered_count(r, args.seconds, args.jobs) <= 10000
             for r in args.rates
         )
         or args.rates != sorted(set(args.rates))

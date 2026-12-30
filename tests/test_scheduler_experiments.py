@@ -7,9 +7,16 @@ from unittest.mock import AsyncMock
 import pytest
 
 from gpu_utilizer.models.task import JobResult, JobStatus
+from scripts import fleet_benchmark
 from scripts.fleet_agents import inventory
-from scripts.fleet_analysis import arrivals, compare, summarize
-from scripts.fleet_benchmark import drive, unavailable
+from scripts.fleet_analysis import (
+    arrivals,
+    batch_metrics,
+    compare,
+    offered_count,
+    summarize,
+)
+from scripts.fleet_benchmark import drive, execution_costs, unavailable
 from scripts.fleet_hosts import Remote
 from scripts.scheduler_pairs import interval
 from scripts.scheduler_profile import Profile
@@ -37,10 +44,100 @@ def test_no_loss_erasure_on_timeout_or_rejection():
         r.update(status="rejected")
     report = summarize(rows, 10, 10, False)
     assert report["goodput"] == 9 and report["timely_fraction"] == 0.9
+    assert report["late"] == 0
     assert report["share"] == {"one": 0.9}
     assert report["owed"]["at_end"] == 10 and not report["stable"]
     assert report["outcomes"] == {"ok": 90, "missing": 5, "rejected": 5}
     assert sum(r["planned"] for r in report["tenants"].values()) == 100
+
+
+def test_batch_sizes_count_each_complete_batch_once():
+    rows = [dict(batch=n, status="ok") for n in [1] + [9] * 9]
+    assert batch_metrics(rows) == {"batch_mean": 5, "job_weighted_batch_size": 8.2}
+    assert batch_metrics(rows[:-1])["batch_mean"] is None
+    rows[0]["status"] = "invalid"
+    assert batch_metrics(rows) == {"batch_mean": None, "job_weighted_batch_size": 9}
+    for bad in (None, 0, -1):
+        assert batch_metrics([dict(batch=bad, status="ok")]) == {
+            "batch_mean": None,
+            "job_weighted_batch_size": None,
+        }
+
+
+def test_phase_rates_include_only_their_own_tail():
+    rows = arrivals(10, 2, "shift", False, 0)
+    for row in rows:
+        row.update(status="ok", received=row["t_planned"] + 0.1, agent="one")
+    rows[1]["received"] = 1.5
+    rows[-1]["received"] = 8.0
+    report = summarize(rows, 8, 2, False, window_s=4.75)
+    assert report["late"] == 2 and report["drain_s"] == 3.25
+    first, second, *_, last = report["phases"].values()
+    assert first["planned_start_s"] == 0 and first["planned_end_s"] == 1
+    assert first["drain_s"] == 0.5 and first["late"] == 1
+    assert first["jobs_s"] == 2 / 1.5 and first["goodput"] == 1 / 1.5
+    assert second["jobs_s"] == second["goodput"] == 2
+    assert last["planned_end_s"] == 4.75 and last["elapsed_s"] == 4
+    assert last["jobs_s"] == 0.5
+
+
+def test_simultaneous_phases_contribute_to_the_same_burst():
+    rows = arrivals(10, 0, "shift", False, 0)
+    for row in rows:
+        row.update(status="ok", received=0.1, agent="one")
+    report = summarize(rows, 2, 0, False)
+    phases = list(report["phases"].values())
+    assert all("jobs_s" not in p and "goodput" not in p for p in phases)
+    assert sum(p["jobs_s_contribution"] for p in phases) == report["jobs_s"]
+    assert sum(p["goodput_contribution"] for p in phases) == report["goodput"]
+
+
+def test_open_count_excludes_boundary_despite_binary_float_rounding():
+    assert offered_count(0, 1, 123) == offered_count(4.01, None, 123) == 123
+    assert offered_count(4.01, 1, 123) == 5
+    assert offered_count(0.01, 1, 123) == 1
+    assert offered_count(0.07, 100, 123) == 7
+    assert offered_count(10, 1, 123) == 10
+
+
+async def test_open_drive_waits_through_last_slot(monkeypatch):
+    clock = 0.0
+    yield_once = fleet_benchmark.asyncio.sleep
+
+    async def advance(delay):
+        nonlocal clock
+        await yield_once(0)
+        clock += delay
+
+    monkeypatch.setattr(fleet_benchmark, "now", lambda: clock)
+    monkeypatch.setattr(fleet_benchmark.asyncio, "sleep", advance)
+    client = SimpleNamespace(q=True, submit=AsyncMock(return_value=[]))
+    rows = arrivals(5, 4.01, "homogeneous", False, 0)
+    assert await drive(client, rows, False, 4.01, 1, window_s=1) == 1
+    assert clock == 1 and client.submit.await_count == 5
+    assert [r["sent"] for r in rows] == [i / 4.01 for i in range(5)]
+    rows = arrivals(2, 4, "homogeneous", False, 0)
+    assert await drive(client, rows, False, 4, 1) == 0.5
+    assert clock == 1.5
+
+
+def test_cold_totals_and_cost_per_correct_result():
+    run = dict(elapsed_s=36, correct=500, first_result_s=0.25)
+    cost = execution_costs(run, startup_s=4, gpus=2, hourly=3)
+    assert cost["startup_to_first_s"] == 4.25 and cost["cold_total_s"] == 40
+    assert cost["cold_jobs_s"] == 12.5
+    assert cost["gpu_hours"] == 0.02 and cost["gpu_hours_per_1000"] == 0.04
+    assert cost["cost_per_1000"] == 0.12
+    warm = execution_costs(run, startup_s=None, gpus=0, hourly=None)
+    assert all(v is None for v in warm.values())
+    failed = execution_costs(
+        dict(elapsed_s=36, correct=0, first_result_s=None),
+        startup_s=4,
+        gpus=2,
+        hourly=3,
+    )
+    assert failed["cold_jobs_s"] == 0 and failed["startup_to_first_s"] is None
+    assert failed["gpu_hours_per_1000"] is None and failed["cost_per_1000"] is None
 
 
 async def test_partial_submission_checks_identity_and_keeps_remainder():

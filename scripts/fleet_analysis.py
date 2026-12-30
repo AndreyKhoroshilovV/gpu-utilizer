@@ -8,6 +8,7 @@ import math
 import random
 import statistics
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 from .night_data import LABELS, objective, read, trace
@@ -31,6 +32,19 @@ def verify_files(root, files):
         with (root / name).open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
                 raise ValueError(f"Input revision mismatch: {name}")
+
+
+def offered_count(rate, seconds, jobs):
+    """Include time zero but exclude the endpoint, even for decimal rates."""
+    if rate and seconds is not None:
+        return math.ceil(Decimal(str(rate)) * seconds)
+    return jobs
+
+
+def arrival_window(count, rate, seconds=None):
+    if not rate:
+        return 0.0
+    return seconds if seconds is not None else count / rate
 
 
 def arrivals(count, rate, mix, real, service_ms, multi=False):
@@ -81,6 +95,7 @@ def cohort(rows, elapsed):
         planned=len(rows),
         correct=len(completed),
         timely=timely,
+        late=len(completed) - timely,
         timely_fraction=timely / len(rows),
         jobs_s=len(completed) / elapsed,
         goodput=timely / elapsed,
@@ -108,10 +123,56 @@ def backlog(rows, duration):
     return {"slope_s": round(slope, 5), "peak": max(samples), "at_end": samples[-1]}
 
 
-def summarize(rows, seconds, rate, real):
+def batch_metrics(rows):
+    """Each result reports its batch size. Only reconstruct complete batches."""
+    sizes = Counter(r.get("batch") for r in rows if r.get("status") == "ok")
+    completed = sizes.total()
+    mean = weighted = None
+    if completed and all(isinstance(size, int) and size > 0 for size in sizes):
+        weighted = sum(size * count for size, count in sizes.items()) / completed
+        if completed == len(rows) and all(
+            count % size == 0 for size, count in sizes.items()
+        ):
+            mean = completed / sum(count // size for size, count in sizes.items())
+    return {"batch_mean": mean, "job_weighted_batch_size": weighted}
+
+
+def phase_metrics(rows, seconds, window):
+    """A phase runs until the next planned phase plus its own outstanding work."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["phase"], []).append(row)
+    ends = [group[0]["t_planned"] for group in groups.values()][1:] + [window]
+    phases = {}
+    for (name, group), end in zip(groups.items(), ends, strict=True):
+        if not window:
+            # Simultaneous offers have no distinct phase intervals.
+            data = cohort(group, seconds)
+            data["jobs_s_contribution"] = data.pop("jobs_s")
+            data["goodput_contribution"] = data.pop("goodput")
+        else:
+            start = group[0]["t_planned"]
+            last = max(
+                row.get("received", end if row.get("status") == "rejected" else seconds)
+                for row in group
+            )
+            tail = max(0.0, last - end)
+            span = end - start + tail
+            data = cohort(group, span)
+            data.update(
+                planned_start_s=start, planned_end_s=end, drain_s=tail, elapsed_s=span
+            )
+        phases[name] = data
+    return phases
+
+
+def summarize(rows, seconds, rate, real, *, window_s=None):
     report = cohort(rows, seconds)
-    for field in ("k", "team", "phase"):
-        report[{"k": "models", "team": "tenants", "phase": "phases"}[field]] = {
+    report.update(batch_metrics(rows))
+    duration = arrival_window(len(rows), rate, window_s)
+    report["phases"] = phase_metrics(rows, seconds, duration)
+    for field, label in (("k", "models"), ("team", "tenants")):
+        report[label] = {
             str(LABELS[key] if field == "k" and real else key): cohort(
                 [x for x in rows if x[field] == key], seconds
             )
@@ -128,7 +189,7 @@ def summarize(rows, seconds, rate, real):
     )
     report["elapsed_s"] = seconds
     if rate:
-        duration = len(rows) / rate
+        report["arrival_window_s"] = duration
         report["owed"] = backlog(rows, duration)
         report["drain_s"] = max(0.0, seconds - duration)
         report["stable"] = (
