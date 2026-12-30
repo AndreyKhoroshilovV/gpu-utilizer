@@ -54,6 +54,10 @@ async def web_fixture(tmp_path, monkeypatch, request, notifications):
         monkeypatch.setenv("TORCH_HOME", str(tmp_path))
     else:
         monkeypatch.setattr("gpu_utilizer.workers.gpu_worker.PYNVML_AVAILABLE", False)
+        monkeypatch.setattr(
+            "gpu_utilizer.core.agent_registry._device_keys",
+            lambda ids: [f"cpu-{index}" for index in ids],
+        )
     settings = Settings(
         redis_url=REDIS,
         namespace=namespace,
@@ -175,6 +179,47 @@ async def test_live_cli_separate_agent(web, monkeypatch):
     finally:
         agent.shutdown.set()
         await asyncio.wait_for(running, 30)
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(
+    os.getenv("GPU_UTILIZER_TEST_CUDA") != "1", reason="opt-in CUDA test"
+)
+@pytest.mark.parametrize("web", ["grpc-cold"], indirect=True)
+async def test_live_resnet_matches_direct_eager_on_distinct_pngs(web):
+    """Compare two SDK results to the same-device, single-image FP32 reference."""
+    import torch
+    from PIL import Image
+    from torchvision.models import ResNet18_Weights, resnet18
+
+    root = Path(os.getenv("GPU_BENCH_WEIGHTS", ".bench-cache"))
+    net = resnet18(weights=None)
+    net.load_state_dict(
+        torch.load(root / "resnet18.pth", map_location="cpu", weights_only=True)
+    )
+    net.eval().cuda()
+    weights = ResNet18_Weights.IMAGENET1K_V1
+    controls = []
+    async with GPUUtilizer() as client:
+        for index, name in enumerate(("dashboard.png", "dashboard-mobile.png")):
+            blob = (Path(__file__).parents[1] / "docs" / name).read_bytes()
+            with torch.inference_mode(), Image.open(io.BytesIO(blob)) as image:
+                x = weights.transforms()(image.convert("RGB")).unsqueeze(0).cuda()
+                scores = net(x).softmax(1)
+                assert torch.isfinite(scores).all()
+                probability, category = scores.max(1)
+                control = {
+                    "label": weights.meta["categories"][category.item()],
+                    "probability": probability.item(),
+                }
+            controls.append(control)
+            job = await classify.using(client).adelay(
+                input_url=await client.upload(blob)
+            )
+            result = await client.wait_for_result(job.job_id, timeout=90)
+            assert result.job_id == job.job_id and result.model_cache_hit == bool(index)
+            assert result.result_data == control
+    assert controls[0] != controls[1]
 
 
 @pytest.mark.gpu

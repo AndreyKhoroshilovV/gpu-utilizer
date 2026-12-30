@@ -37,6 +37,7 @@ const routes = new Map([
     ["/static/js/login.js", ["static/js/login.js", "text/javascript"]],
     ["/static/js/keys.js", ["static/js/keys.js", "text/javascript"]],
     ["/static/js/diagnostics.js", ["static/js/diagnostics.js", "text/javascript"]],
+    ["/static/js/cluster.js", ["static/js/cluster.js", "text/javascript"]],
     ["/static/css/styles.css", ["static/css/styles.css", "text/css"]],
 ]);
 
@@ -89,8 +90,56 @@ function fixture(calls, auth) {
         const reader = auth.session === "reader";
         if (path === "/auth/me") return json({
             method: auth.external || "key", subject: "Operator <A>", can_manage_keys: admin, can_admin: admin,
+            can_view_cluster: admin, tenant_mode: auth.strict ? "multi_tenant" : "single_tenant",
+            project_ids: auth.strict ? ["demo", "private"] : [],
             can_submit: !reader, can_cancel: !reader, scopes: reader ? ["jobs:read"] : ["jobs:read", "jobs:submit", "jobs:cancel"],
         });
+        if (path.startsWith("/cluster/")) {
+            if (!admin || req.method !== "POST") return json({}, 403);
+            let body = "";
+            for await (const chunk of req) body += chunk;
+            const input = JSON.parse(body);
+            const usage = {period: "month", by: "model", offset: 0, totals: {rental_cost_usd: 2, completed: 20},
+                rows: [{value: "<model>", rental_cost_usd: 2, jobs: 24, completed: 20}]};
+            if (path === "/cluster/usage") return json({...usage, ...input, rows: [
+                {tenant_id: "org", value: "Team A"}, {tenant_id: "beta", value: "Team A"},
+            ]});
+            if (path === "/cluster/consolidate") {
+                if (input.dry_run !== true) auth.errors.push("Expected dry run");
+                return json({reason: "consolidate", actions: [
+                    {device_uuid: "gpu-a", action: "drain"},
+                    {device_uuid: "gpu-b", action: "warmup", estimated_load_ms: 500, estimated_load_usd: 0.000278},
+                ]});
+            }
+            if (path === "/cluster/overview") return json({
+                usage, budgets: {budgets: [{scope: "team", tenant_id: "org", id: "Team A", max_concurrent_jobs: 10}],
+                    balance_keys: ["scoped:team:3:org:Team A"], balances: {"scoped:team:3:org:Team A": {running: 2}}},
+                agents: [{agent_id: "local", server_id: "srv", hostname: "machine", inventory: [gpu], workers: []}],
+                devices: [{...gpu, telemetry_ok: true, server_id: "srv", device_uuid: "gpu-a", memory_free: 3232,
+                    state: "active", workers: 4, models: [{name: "<model>", version: "latest", on_cpu: false},
+                        {name: "encoder", version: "v2", precision: "fp16", worker_id: "lane-3", on_cpu: true,
+                            streaming: {groups: 5, block_mb: 2, window_mb: 8, peak_weight_bytes: 5767168,
+                                transfer_ms: 4.25, compute_ms: 12, overlap_ms: 3.75, elapsed_ms: 15}}]}],
+                replicas: [{name: "<model>", version: "latest", precision: "bf16", gpu_replicas: 2, cpu_copies: 1,
+                    active_users: 3, active_jobs: 8, demand_rps: 4, restore_ms: 21, create_ms: 80,
+                    alternative_available: true, slo_risk: null}],
+                capacity: {servers: 1, active_gpus: 1, idle_gpus: 0, memory_total: 8192, memory_free: 3232,
+                    throughput: 105, queued: 230, capacity_rps: null, free_slots: 1},
+                policies: {mode: "auto", strategy: "balanced", slo: {}},
+                decisions: [{agent_id: "local", gpu_id: 0, timestamp: now, strategy: "balanced", considered: 2,
+                    reason: "preference_expired", requested_strategy: "energy",
+                    candidates: [{agent_id: "local", gpu_id: 0, components: {queue_ms: 23.45, service_ms: 4.1}}],
+                    rejected: {thermal: 1}, alternatives: [{agent_id: "remote", device_uuid: "gpu-b", reason: "thermal"}]}],
+                slo: [{agent_id: "local", windows: [{scope: "tenant:org", p95_ms: 20,
+                    targets: {target_p95_ms: 35, minimum_throughput: 10, maximum_error_rate: 0.1},
+                    throughput: 8, breached: true, error_rate: 0.04, error_budget: 0.06,
+                    trend: [11, 12, 14], compliance: 0.91, samples: 100, violations: 9, rrc: 80},
+                    {scope: "team:lab", samples: 3, breached: null}]}],
+                forecast: [{agent_id: "local", enabled: true, history: [1, 3, 0], observed_history: [1, 3, null], schedule_truncated: true,
+                    horizons: [{seconds: 30, jobs: 6, samples: 3, actual_mae: 1.5, actual_wape: 0.21}]}],
+                providers: {enabled: false, dry_run: true, providers: [{name:"static", capabilities:["start"]}]},
+            });
+        }
         if (path.startsWith("/admin/keys") && !admin) return json({}, 403);
         if (path === "/admin/keys" && req.method === "GET") return json({keys});
         if (path === "/admin/keys" && req.method === "POST") {
@@ -117,8 +166,9 @@ function fixture(calls, auth) {
             min_workers: 1, max_workers: 6, workers: 4, scheduling_policy: "fifo", vram_reserve_mb: 384,
         });
         if (path === "/status") return json({
-            gpus: [gpu, remote], gpu_utilization: 74, workers: [], active_workers: 4, idle_workers: 1,
-            queue_stats: {1: {completed_count: 501}}, running_tasks: 3, total_queued_tasks: 230, throughput: 105, metrics,
+            gpus: [gpu, remote], gpu_utilization: 74, workers: [{worker_id: "w", status: "idle", phase: "cuda_ready", gpu_ids: [0]}], active_workers: 4, idle_workers: 1,
+            queue_stats: {1: {completed_count: 501, wait_samples: 1, execution_samples: 0, average_wait_time: 0, average_execution_time: 0}},
+            running_tasks: 3, total_queued_tasks: 230, throughput: 105, metrics,
         });
         if (path.startsWith("/telemetry?hours=")) {
             const count = path.endsWith("24") ? 2880 : 120;
@@ -208,7 +258,7 @@ async function browserPage(child) {
 }
 
 test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, group cancellation and drain", {
-    skip: !process.env.CHROME_BIN, timeout: 30000,
+    skip: !process.env.CHROME_BIN, timeout: 45000,
 }, async () => {
     const calls = [];
     const auth = {config: {configured: true, oidc: true, teleport: true}, errors: []};
@@ -275,6 +325,10 @@ test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, g
         assert.equal(await evaluate("$('api-key').value"), "");
         await signIn("reader");
         await connected();
+        assert.deepEqual(await evaluate("[...$('queues').querySelectorAll('td')].slice(5,7).map(cell => cell.textContent)"), ["0 ms", "—"]);
+        await evaluate("render({...lastStatus,metrics:{...lastStatus.metrics,latency_ms:{p95:null},queue_latency_ms:{p95:null}}},currentSettings,true)");
+        assert.ok(await evaluate("$('totals').innerText.includes('No samples yet')"));
+        await evaluate("render(lastStatus,currentSettings,true)");
         assert.ok(await evaluate("$('submit-job').hidden && $('manage-keys').hidden && $('dead').hidden"));
         assert.ok(await evaluate("!$('jobs').innerText.includes('Cancel') && !$('queues').querySelector('button')"));
         await evaluate("$('group').value='demo'; $('search-group').requestSubmit()");
@@ -422,6 +476,7 @@ test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, g
         for (const width of [1366, 375]) await screenshot("dashboard", width);
         await click("#settings");
         await until("$('settings-dialog').open");
+        assert.ok(await evaluate("$('workers').innerText.includes('CUDA ready') || $('workers').innerText.includes('CUDA готова')"));
         await evaluate("$('scaling-mode').value='fixed'; $('scaling-mode').dispatchEvent(new Event('change')); $('fixed-workers').value='2'");
         await language("ru");
         assert.ok(await evaluate("$('toast').hidden || $('toast').textContent === 'GPU снова принимает задания'"));
@@ -434,6 +489,77 @@ test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, g
         await until("$('settings-dialog').open");
         await language("en");
         await click("#settings-dialog [data-close]");
+        assert.ok(!calls.includes("POST /cluster/overview"));
+        await click("#cluster-link");
+        await until("$('cluster-content').innerText.includes('Device load')");
+        assert.ok(await evaluate("$('cluster-content').innerText.includes('Est. capacity · —')"));
+        for (const width of [1366, 375]) await screenshot("cluster", width);
+        for (const [tab, text] of [
+            ["placement", "Model placement"], ["cost", "Period cost"], ["slo", "20 / 35"],
+            ["forecast", "Demand history"], ["infra", "Managed resources"],
+        ]) {
+            await click("[data-cluster=" + tab + "]");
+            await until("$('cluster-content').innerText.includes(" + JSON.stringify(text) + ")");
+            assert.equal(await evaluate("$('cluster-content').querySelector('model')"), null);
+            if (tab === "placement") {
+                const placement = await evaluate("$('cluster-content').innerText");
+                for (const part of ["Model replicas", "<model> · latest · bf16", "2 / 1", "3 / 8", "21 / 80",
+                    "Layer streaming", "lane-3", "encoder · v2 · fp16", "5.5 / 8", "4.25 / 12", "3.75"]) {
+                    assert.ok(placement.includes(part), part);
+                }
+                await language("ru");
+                const localized = await evaluate("$('cluster-content').innerText");
+                for (const part of ["Реплики моделей", "Риск нарушения SLO", "Послойная загрузка", "Перекрытие · мс", "5,5 / 8"]) {
+                    assert.ok(localized.includes(part), part);
+                }
+                await language("en");
+                await click("#cluster-content .link");
+                await until("$('details').open");
+                const details = await evaluate("$('content').innerText");
+                for (const piece of ["Wait for preferred device expired", "23.45", "gpu-b", "thermal", "energy"]) {
+                    assert.ok(details.includes(piece), piece);
+                }
+                assert.ok(await evaluate("$('details').scrollWidth <= $('details').clientWidth"));
+                await screenshot("cluster-explain", 375);
+                await click("#details [data-close]");
+            }
+            if (tab === "cost") {
+                assert.ok(await evaluate("$('cluster-content').innerText.includes('org:team:Team A')"));
+                assert.ok(await evaluate("$('cluster-content').innerText.includes('20%')"));
+                await evaluate("let grouping=$('cluster-content').querySelector('select');grouping.value='team';grouping.dispatchEvent(new Event('change'))");
+                await until("$('cluster-content').innerText.includes('beta · Team A')");
+            }
+            if (tab === "slo") {
+                const content = await evaluate("$('cluster-content').innerText");
+                for (const piece of ["Breached", "Insufficient data", "6%", "8 / 10", "RRC", "80"]) assert.ok(content.includes(piece), piece);
+                await language("ru");
+                assert.ok(await evaluate("$('cluster-content').innerText.includes('Остаток бюджета ошибок')"));
+                await language("en");
+            }
+            if (tab === "forecast") {
+                const content = await evaluate("$('cluster-content').innerText");
+                assert.ok(content.includes("Partial schedule") && content.includes("21%"));
+                assert.ok(content.includes("Periodic reserve"));
+                assert.ok(content.includes("— / —"));
+                assert.ok(await evaluate("$('cluster-content').querySelector('.cluster-trend span:last-child').style.visibility === 'hidden'"));
+            }
+            await screenshot("cluster-" + tab, 375);
+        }
+        await click("#cluster-content button");
+        await until("$('details').open && $('content').innerText.includes('gpu-a')");
+        const preview = await evaluate("$('content').innerText");
+        assert.ok(preview.includes("Est. warmup cost") && preview.includes("$0.000278"));
+        assert.ok(preview.includes("gpu-b") && preview.includes("500"));
+        await click("#details [data-close]");
+        await language("ru");
+        assert.ok(await evaluate("$('cluster-content').innerText.includes('Управляемые ресурсы')"));
+        await screenshot("cluster-ru", 375);
+        await click("#cluster-content button");
+        await until("$('details').open && $('content').innerText.includes('Оценка стоимости прогрева')");
+        await click("#details [data-close]");
+        await language("en");
+        await click("nav a[href='#overview']");
+        await until("!$('overview').hidden && !$('cluster-content').childElementCount");
         // A second tab signed in with fewer permissions on the same origin.
         await click("#manage-keys");
         await until("$('key-list').textContent.includes('Operator')");
@@ -441,6 +567,16 @@ test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, g
         await click("#refresh");
         await until("document.getElementById('health')?.textContent === 'Connected' && document.getElementById('manage-keys').hidden");
         assert.equal(await evaluate("$('keys-dialog').open || $('key-list').textContent.length > 0"), false);
+        const previous = calls.length;
+        auth.strict = true;
+        await click("#refresh");
+        await until("document.getElementById('health')?.textContent === 'Connected' && document.getElementById('totals').hidden");
+        assert.ok(await evaluate("$('cluster-link').hidden && $('jobs').innerText.includes('job-1')"));
+        await click("#settings");
+        await until("$('settings-dialog').open && $('language').checkVisibility()");
+        await click("#settings-dialog [data-close]");
+        assert.ok(!calls.slice(previous).some(call => /\/cluster\/|\/admin\/settings|\/telemetry|\/status/.test(call)));
+        auth.strict = false;
         auth.session = null;
         await click("#refresh");
         await waitForLogin();

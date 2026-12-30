@@ -89,6 +89,8 @@ def test_schema_and_optional_fields(monkeypatch):
         priority=0,
         max_retries=0,
         allow_batching=False,
+        max_concurrent_batches=2,
+        max_inflight_jobs=20,
         requires_model_cache=False,
         resume_state={"n": 2**60 + 1},
         progress=0,
@@ -113,10 +115,38 @@ def test_schema_and_optional_fields(monkeypatch):
         task_id="t",
         status=JobStatus.COMPLETED,
         model_cache_hit=False,
+        model_load_time=0.25,
+        model_restore_time=0.125,
         result_data={"big": 2**60 + 1},
         execution_time=0,
     )
     assert wire.unpack_result(wire.pack_result(result)) == result
+
+
+async def test_distinct_batch_and_job_limits_reach_redis(service):
+    """Both transports preserve independent caps and Redis enforces them."""
+    client, queue, app = service
+    options = dict(max_concurrent_batches=1, max_inflight_jobs=2)
+    first = await client.submit(task(**options))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer local"},
+    ) as http:
+        reply = await http.post(
+            "/jobs", json={"task": task(**options).model_dump(mode="json")}
+        )
+        reply.raise_for_status()
+        second = reply.json()["job_id"]
+    third = await client.submit(task(**options))
+    claimed = await queue.claim_tasks([first, second, third], "worker")
+    assert [jid for jid, _, _ in claimed] == [first, second]
+    assert all(
+        job.max_concurrent_batches == 1 and job.max_inflight_jobs == 2
+        for _, job, _ in claimed
+    )
+    await queue.release_task(first)
+    assert await queue.claim_task(third, "other") is None
 
 
 async def test_auth_validation_and_interop(service):

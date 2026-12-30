@@ -7,6 +7,15 @@ from pathlib import Path
 from typing import Any, Optional
 
 
+def error_message(exc: BaseException, *, include_type: bool = False) -> str:
+    """Keep broken exception formatting in user handlers from hiding a failure."""
+    try:
+        message = str(exc)
+    except BaseException:
+        return f"{type(exc).__name__} (message unavailable)"
+    return f"{type(exc).__name__}: {message}" if include_type else message
+
+
 def setup_logging(
     log_level: str = "INFO",
     log_file: Optional[str] = None,

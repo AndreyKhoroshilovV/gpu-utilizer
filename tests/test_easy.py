@@ -40,6 +40,70 @@ def isolate_handlers(monkeypatch):
     gpu.shutdown()
 
 
+def test_batch_sharing_is_registration_only():
+    @gpu(name="easy.shared", batch_size=8, batch_across_users=True)
+    def identity(values):
+        return values
+
+    assert handlers.options_for("easy.shared")["batch_isolation"] == "project"
+    assert "batch_isolation" not in identity._submission.defaults
+    assert "batch_across_users" not in identity._submission.defaults
+    bad_values: list[Any] = ["true", "false", 1, None]
+    for invalid in bad_values:
+        with pytest.raises(ValueError, match="batch_across_users"):
+            handlers.gpu_task(batch_across_users=invalid)
+
+
+def test_batch_and_job_limits_are_independent():
+    @gpu(
+        name="easy.limited",
+        batch_size=16,
+        max_concurrent_batches=2,
+        max_inflight_jobs=20,
+        batch_isolation="team",
+    )
+    def limited(values):
+        return values
+
+    cfg = handlers.options_for("easy.limited")
+    assert cfg["max_concurrent_batches"] == 2
+    assert cfg["max_inflight_jobs"] == 20
+    assert not cfg["concurrency_auto"]
+    assert cfg["batch_isolation"] == "team"
+    task = limited._submission.build_task({})
+    assert task.max_concurrent_batches == 2 and task.inflight_limit == 20
+    assert limited._submission.build_task({"concurrency_limit": 3}).inflight_limit == 3
+    with pytest.raises(TypeError, match="batch_isolation"):
+        limited._submission.build_task({"batch_isolation": "shared"})
+
+    @handlers.gpu_task("easy.job_cap", max_concurrency=3, concurrency=2)
+    def job_cap(ctx, value):
+        return value
+
+    assert handlers.options_for("easy.job_cap")["max_inflight_jobs"] == 3
+    assert job_cap._submission.build_task({}).inflight_limit == 3
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"concurrency": 2, "max_concurrent_batches": 1},
+        {"max_inflight_jobs": 4, "max_concurrency": 2},
+        {"max_concurrent_batches": False},
+        {"max_concurrent_batches": 0},
+        {"max_inflight_jobs": 0},
+        {"max_inflight_jobs": 1.5},
+        {"max_concurrent_batches": 2**32},
+        {"max_inflight_jobs": 2**32},
+        {"batch_isolation": "invalid"},
+        {"batch_isolation": "team", "batch_across_users": True},
+    ],
+)
+def test_invalid_limit_combinations(kwargs):
+    with pytest.raises(ValueError):
+        handlers.gpu_task(**kwargs)
+
+
 async def test_plain_calls_and_local_submission(monkeypatch):
     submit = Mock(wraps=local.submit)
     monkeypatch.setattr(local, "submit", submit)
@@ -109,7 +173,8 @@ def test_resource_limits_reach_both_sdk_and_worker(memory, expected):
     options = handlers.handler_options()["easy.predict"]
     assert task.handler == "easy.predict"
     assert task.max_batch_size == options["max_batch_size"] == 16
-    assert task.concurrency_limit == options["max_concurrency"] == 2
+    assert task.max_concurrent_batches == options["max_concurrent_batches"] == 2
+    assert task.inflight_limit is None
     assert task.memory_estimate == options["memory_mb"] == expected
 
 
@@ -357,3 +422,25 @@ async def test_remote_batches_separate_different_shapes(monkeypatch):
     assert keys[0] and keys[0] == keys[1] == keys[3] == keys[4]
     assert keys[2] and keys[2] != keys[0]
     assert keys[5:] == ["explicit", None]
+
+
+def test_loader_without_an_inspectable_signature_is_lazy():
+    loads = []
+
+    class ExtensionLoader:
+        @property
+        def __signature__(self):
+            raise ValueError("signature unavailable")
+
+        def __call__(self):
+            loads.append(1)
+            return 42
+
+    @gpu(loader=ExtensionLoader(), model="extension")
+    def add(model, x):
+        return model + x
+
+    assert add(2, 1) == 3
+    assert not loads
+    assert add.delay(1).get(timeout=5) == 43
+    assert loads == [1]

@@ -1,13 +1,14 @@
 """Shared settings for the web process and independent GPU agents."""
 
 from functools import lru_cache
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ..api.permissions import SCOPES
+from ..providers.config import ConsolidationConfig
 from ..utils.devices import mig_selector
 
 
@@ -66,17 +67,53 @@ class Settings(BaseSettings):
     auto_scaling: bool = True
     scale_up_threshold: PositiveInt = 2
     scale_down_threshold: PositiveInt = 5
+    model_idle_timeout_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    model_switch_wait_ms: int = Field(default=500, ge=0, le=5000)
+    tenant_mode: Literal["single_tenant", "multi_tenant"] = "single_tenant"
+    tenant_bindings: dict[str, dict[str, Any]] = Field(default_factory=dict, repr=False)
+    accounting_enabled: bool = False
+    accounting_retention_days: PositiveInt = 90
+    cost_allocation: Literal[
+        "equal",
+        "proportional_to_items",
+        "proportional_to_estimated_compute",
+        "proportional_to_measured_resources",
+    ] = "proportional_to_items"
+    budgets: list[dict[str, Any]] = Field(default_factory=list)
     agent_id: str | None = None
+    server_id: str | None = None
+    device_groups: dict[int, str] = Field(default_factory=dict)
+    placement_mode: Literal["auto", "local", "cluster"] = "auto"
+    placement_strategy: Literal[
+        "balanced", "latency", "throughput", "cost", "energy", "consolidation"
+    ] = "balanced"
+    placement_grace_ms: int = Field(default=75, ge=0, le=5000)
+    placement_sample_rate: float = Field(default=0.01, ge=0, le=1)
+    slo_policies: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    forecast_enabled: bool = False
+    adaptive_cpu: bool = False
+    cpu_budget: PositiveInt | None = None
+    consolidation: ConsolidationConfig = Field(default_factory=ConsolidationConfig)
+    device_tenants: dict[int, list[str]] = Field(default_factory=dict)
+    model_versions: dict[str, list[str]] = Field(default_factory=dict)
+
     api_only: bool = False
     shutdown_grace: float = Field(default=30.0, ge=0)
     handler_modules: list[str] = Field(default_factory=list)
     vram_reserve_mb: int = Field(default=256, ge=0)
+    vram_stall_timeout: float = Field(default=30.0, gt=0, allow_inf_nan=False)
     model_cache_mb: int = Field(default=0, ge=0)
     model_cpu_cache_mb: int = Field(default=0, ge=0)
+    model_shared_cache_mb: int = Field(default=0, ge=0)
+    model_shared_cache_dir: str | None = Field(default=None, min_length=1)
+    model_staging_mb: int = Field(default=16, ge=0)
     mps_mode: Literal["inherit", "auto", "required"] = "inherit"
     mps_pipe_directory: str | None = Field(default=None, min_length=1)
     mps_active_thread_percentage: int | None = Field(default=None, ge=1, le=100)
     model_warmup: dict[str, str] = Field(default_factory=dict)
+    worker_cuda_warmup: bool = False
     scheduling_policy: Literal["priority", "sjf", "fair_share"] = "priority"
     queues: list[str] | None = None
     strict_telemetry: bool = False
@@ -127,6 +164,8 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_auth(self) -> "Settings":
         """Fail on partial provider configuration or conflicting access policies."""
+        if self.tenant_mode == "multi_tenant" and self.allow_unauthenticated:
+            raise ValueError("multi_tenant requires authentication")
         for credential in (self.api_key, self.admin_api_key):
             if credential and (
                 not credential.isascii()
@@ -259,6 +298,10 @@ class Settings(BaseSettings):
                 "team_limit",
                 "project_limit",
                 "handler_limits",
+                "accounting_enabled",
+                "accounting_retention_days",
+                "cost_allocation",
+                "budgets",
             }
         )
 
@@ -269,10 +312,14 @@ class Settings(BaseSettings):
                 "artifact_root",
                 "model_cache_mb",
                 "model_cpu_cache_mb",
+                "model_shared_cache_mb",
+                "model_shared_cache_dir",
+                "model_staging_mb",
                 "mps_mode",
                 "mps_pipe_directory",
                 "mps_active_thread_percentage",
                 "model_warmup",
+                "worker_cuda_warmup",
                 "shared_memory_threshold_bytes",
                 "worker_cpu_threads",
             }
@@ -283,6 +330,21 @@ class Settings(BaseSettings):
         return self.model_dump(
             include={
                 "gpu_hourly_rates",
+                "server_id",
+                "device_groups",
+                "device_tenants",
+                "model_versions",
+                "placement_mode",
+                "placement_strategy",
+                "placement_grace_ms",
+                "placement_sample_rate",
+                "model_idle_timeout_seconds",
+                "model_switch_wait_ms",
+                "slo_policies",
+                "forecast_enabled",
+                "adaptive_cpu",
+                "cpu_budget",
+                "consolidation",
                 "mig_uuid",
                 "queues",
                 "strict_telemetry",

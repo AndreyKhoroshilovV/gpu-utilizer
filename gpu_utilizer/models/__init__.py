@@ -1,7 +1,7 @@
 """Models and data structures for GPU Utilizer."""
 
 from .task import GPUTask, JobResult, JobStatus, Priority, TaskType
-from .worker import WorkerInfo, WorkerStatus
+from .worker import WorkerInfo, WorkerPhase, WorkerStatus
 
 __all__ = [
     "GPUTask",
@@ -10,5 +10,6 @@ __all__ = [
     "TaskType",
     "Priority",
     "WorkerInfo",
+    "WorkerPhase",
     "WorkerStatus",
 ]

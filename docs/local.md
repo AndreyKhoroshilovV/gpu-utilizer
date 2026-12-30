@@ -102,19 +102,25 @@ An explicit `batch_size` changes the function's contract. The handler receives a
 | --- | --- |
 | `batch_size` | Omit for one value per call. An integer from 1 to 1,024 sets a ceiling. `"auto"` starts at one locally and can grow to 32. |
 | `max_batch_wait_ms` | Wait for compatible inputs for up to 5 ms by default, measured from the first submission. A full batch can start immediately. |
-| `concurrency` | `"auto"` by default. Local execution starts at one invocation per handler and device, with at most four concurrent calls per device across handlers. Use `None` to serialize calls locally while keeping server batches enabled. |
+| `concurrency` | Defaults to `"auto"`. Local execution starts at one call per handler per device. At most four calls can run per device across handlers. A positive integer is shorthand for `max_concurrent_batches`. |
+| `max_concurrent_batches` | Number of simultaneous batches of this handler across local devices or across agents in the Redis namespace. One batch can contain many inputs. |
+| `max_inflight_jobs` | Number of individual inputs running for this handler, including all members of active batches. |
 | `memory` | Working memory per input. `"auto"` uses observations when available. Integers are MiB. `"2GB"` and `"2 GiB"` both mean 2,048 MiB. Fractional sizes round up to a whole MiB. |
 | `model_memory_mb` | Estimated size of weights on a cold load, separate from working memory. Defaults to zero. |
 | `name`, `model` | The handler name normally uses the module and qualified function name. The model name defaults to the handler name. Use stable explicit names when importing the same code under different paths. |
 | `priority`, `queue` | Priority defaults to `interactive`. The local queue considers priority and arrival time. Named queues route work on a server. |
 | `replace` | Set to `True` to replace a registered handler deliberately. The local queue resets the profile for a new handler and refreshes weights loaded by the original handler. Use distinct model names when sharing a cache across handlers. |
 
-Per-call overrides accepted locally include `priority`, `group_id`, `version`, `tags`, `batch_key`, `allow_batching`, `max_batch_size`, `max_batch_wait_ms` and `memory_mb` or `memory_estimate`.
+Per-call overrides accepted locally include `priority`, `group_id`, `version`, `tags`, `batch_key`, `allow_batching`, `max_batch_size`, `max_batch_wait_ms` and `memory_mb` or `memory_estimate`. A request can also lower `max_concurrent_batches` or `max_inflight_jobs` for its own admission.
 Use `allow_batching=False` to isolate an input. Use `batch_key` to distinguish formats that share a shape. The queue checks tensor shape, dtype and device when available. For lists and tuples it checks the structure of every element, including nested sequences. For remote submissions, the SDK derives a [batch key](../gpu_utilizer/input_shapes.py) from the input structure unless you supply one. For encoded files such as JPEG bytes, supply `batch_key` for the decoded format or use a handler that resizes images.
 
-**Concurrency on a server** is counted in individual jobs claimed through Redis. An explicit `concurrency=1` limits the handler to a single job, including the jobs in a batch. With `concurrency=None`, local calls run one at a time per device. On a server the handler adds no job limit, and separate worker processes can run in parallel. Server queue limits still apply.
+**Local and server limits** apply to the same units. With `@gpu(batch_size=16, concurrency=1)`, one batch of up to 16 jobs can run at a time. With `max_concurrent_batches=2, max_inflight_jobs=20`, a full batch of 16 leaves room for four more jobs in a second batch. The available workers, memory and quotas can reduce these numbers.
+
+With `concurrency=None` local execution allows one call per device and the server has no extra batch cap. Redis still counts each job against `HANDLER_LIMITS` and owner quotas. Set the same limits on all workers serving a handler.
 
 ## Model loading and warm-up
+
+Set `MODEL_CACHE_MB` and `MODEL_CPU_CACHE_MB` before the first local job to limit cached weights per GPU and the corresponding host copies. The defaults are unlimited GPU cache and no automatic CPU offload. Declare the size of your weights with `model_memory_mb`. Batches using the same weights can share them. If a new model would displace weights still in use, its batch waits for capacity. A CPU copy still needs GPU space when restored. See [weight caching and layer streaming](gpu-execution.md).
 
 Install the optional PyTorch dependencies for this example.
 
@@ -163,11 +169,11 @@ if __name__ == "__main__":
 
 ### Reading tuning profiles
 
-`gpu.status()` inspects the current process. Before the first job it returns `{"running": False}`. During execution, inspect `queued`, `active`, `completed`, `failed`, `batches`, `models` and `profiles`. Profiles are separate per handler, version, precision and device.
+`gpu.status()` inspects the current process. Before the first job it returns `{"running": False}`. During execution, inspect `queued`, `active`, `completed`, `failed`, `batches`, `models` and `profiles`. Profiles are separate per handler, version, precision and device. The queue keeps up to 256 recently used profiles and separates model variants, input structures, `batch_key` and the `shape` and `dtype` tags. For encoded bytes, pass the decoded dimensions in `batch_key` to distinguish large images from small ones.
 
 The [local tuner](../gpu_utilizer/local_tuning.py) compares throughput across consecutive full invocations while more work waits. It tries a larger batch or one more concurrent call at a time. If throughput improves by less than 3%, it restores the prior limits and waits 30 seconds before trying that change again. A few isolated requests may never trigger a trial.
 
-GPU memory estimates constrain admission. They cannot guarantee an allocation will succeed. An out-of-memory error fails the affected local invocation, lowers its profile's batch ceiling and resets concurrency to one. The local queue does not retry failed calls automatically.
+A local out-of-memory error fails the affected call without retry. For 60 seconds that profile allows one concurrent call with at most half the failed batch size, rounded down to at least one. Other profiles keep their settings. After the cooldown fixed limits return and automatic tuning can grow again under load. Memory estimates still constrain admission.
 
 ## Try a temporary server
 

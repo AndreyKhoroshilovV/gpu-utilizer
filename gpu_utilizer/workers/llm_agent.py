@@ -317,13 +317,16 @@ class LLMAgent:
             if not await self.queue.complete_task(jid, result, attempt=attempt):
                 return
         else:
-            await self.queue.fail_task(
+            outcome = await self.queue.fail_attempt(
                 jid,
                 result.error_message or "Engine failed",
                 retry=retry,
                 attempt=attempt,
                 error_code=result.error_code,
+                result=result,
             )
+            if outcome is None:
+                return
         self.metrics.finish(result, result.queue_time or 0.0)
 
     async def _drain(self, grace: float) -> None:

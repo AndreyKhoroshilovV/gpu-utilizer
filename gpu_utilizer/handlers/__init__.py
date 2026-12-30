@@ -26,7 +26,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -52,6 +52,27 @@ logger = logging.getLogger(__name__)
 BUILTIN_MODULE = "gpu_utilizer.handlers.builtin"
 
 HandlerFn = Callable[["TaskContext", Any], Any]
+BatchIsolation = Literal["user", "project", "team", "shared"]
+
+
+def batch_owner(task: GPUTask, isolation: BatchIsolation) -> tuple:
+    """Return only the ownership dimensions required by the worker policy."""
+    if isolation == "shared":
+        return (task.tenant_id,)
+    if isolation == "team" and task.team_id:
+        return (task.tenant_id, task.team_id)
+    if isolation == "project":
+        return task.tenant_id, task.team_id, task.project_id
+    # Unknown policy or a missing team for team-wide sharing fails closed.
+    return task.tenant_id, task.team_id, task.project_id, task.user_id
+
+
+def batch_isolation_for(options: dict[str, Any]) -> BatchIsolation:
+    """Read trusted worker metadata, defaulting to full owner isolation."""
+    policy = options.get("batch_isolation")
+    if policy in ("project", "team", "shared"):
+        return cast(BatchIsolation, policy)
+    return "user"
 
 
 class RegisteredHandler(Protocol):
@@ -60,7 +81,14 @@ class RegisteredHandler(Protocol):
     __qualname__: str
     _submission: HandlerSubmission
     gpu_task_name: str
+    gpu_decode: HandlerFn | None
+    gpu_decode_workers: int | Literal["auto"]
+    gpu_max_preparing_batches: int | Literal["auto"] | None
+    gpu_ready_queue_size: int | Literal["auto"] | None
     gpu_prepare: HandlerFn | None
+    gpu_prepare_workers: int | Literal["auto"]
+    gpu_prefetch: int | Literal["auto"]
+    gpu_finalize_workers: int | Literal["auto"]
     gpu_finalize: HandlerFn | None
     gpu_batched: bool
     gpu_transfer: bool
@@ -158,6 +186,7 @@ class BoundModels:
 
     def restore(self, *args: Any, **kwargs: Any) -> Any:
         """Move offloaded weights back onto the task device."""
+        kwargs.setdefault("ctx", self._ctx)
         return self._bound("restore", *args, **kwargs)
 
     def pin(self, *args: Any, **kwargs: Any) -> None:
@@ -207,6 +236,19 @@ class TaskContext:
     def models(self) -> BoundModels:
         """Access the model manager with this job's defaults."""
         return BoundModels(self)
+
+    def _model_variant(self, name: str, version: str, precision: str) -> TaskContext:
+        """Bind loaders to the selected variant without modifying the running job."""
+        task = self.task
+        if (task.model, task.version, task.precision) == (name, version, precision):
+            return self
+        tags = task.tags.copy()
+        if precision or "precision" in tags:
+            tags["precision"] = precision
+        selected = task.model_copy(
+            update={"model": name, "version": version, "tags": tags}
+        )
+        return replace(self, task=selected)
 
     def model(
         self,
@@ -303,6 +345,12 @@ def _microbatch_width(
         or not 1 <= cuda_streams <= max_batch_size
     ):
         raise ValueError("cuda_streams must be an integer from 1 to max_batch_size")
+    if microbatch_size is not None and (
+        isinstance(microbatch_size, bool)
+        or not isinstance(microbatch_size, int)
+        or not 1 <= microbatch_size <= max_batch_size
+    ):
+        raise ValueError("Invalid microbatch size")
     if cuda_streams > 1:
         if not transfer:
             raise ValueError("Parallel CUDA inference requires transfer=True")
@@ -310,8 +358,6 @@ def _microbatch_width(
             microbatch_size = (max_batch_size + cuda_streams - 1) // cuda_streams
         if microbatch_size >= max_batch_size:
             raise ValueError("cuda_streams requires multiple microbatches")
-    if microbatch_size is not None and not 1 <= microbatch_size <= max_batch_size:
-        raise ValueError("Invalid microbatch size")
     return microbatch_size or max_batch_size
 
 
@@ -323,8 +369,17 @@ def gpu_task(
     replace: bool = False,
     max_batch_size: int | None = None,
     max_batch_wait_ms: int = 5,
+    batch_across_users: bool = False,
+    batch_isolation: BatchIsolation = "user",
+    decode: HandlerFn | None = None,
+    decode_workers: int | Literal["auto"] = 1,
+    max_preparing_batches: int | Literal["auto"] | None = None,
+    ready_queue_size: int | Literal["auto"] | None = None,
     prepare: HandlerFn | None = None,
+    prepare_workers: int | Literal["auto"] = 1,
+    prefetch: int | Literal["auto"] = 1,
     finalize: HandlerFn | None = None,
+    finalize_workers: int | Literal["auto"] = 1,
     before: HandlerFn | None = None,
     after: HandlerFn | None = None,
     transfer: bool = False,
@@ -332,6 +387,8 @@ def gpu_task(
     cuda_streams: int = 1,
     memory_mb: int | None = None,
     model_memory_mb: int = 0,
+    max_concurrent_batches: int | None = None,
+    max_inflight_jobs: int | None = None,
     max_concurrency: int | None = None,
     resumable: bool = False,
     model: str | None = None,
@@ -347,6 +404,23 @@ def gpu_task(
     Args:
         name: Handler name tasks refer to. Defaults to ``module.function``.
         replace: Allow overriding an already registered name.
+        batch_isolation: Group by user (default), project, team, or allow
+            shared batches across owners. Register only safe, independent inputs.
+        batch_across_users: Shorthand for batch_isolation="project".
+        max_concurrent_batches: Simultaneous dispatches for this handler.
+            An integer concurrency is shorthand for this option.
+        max_inflight_jobs: Total jobs in active batches for this handler.
+            max_concurrency is the existing job-count alias.
+        decode: Per-item CPU callback after reading input and before prepare.
+        decode_workers: Independent threads for artifact reads and decoding.
+        max_preparing_batches: Concurrent microbatches in the input pipeline.
+        ready_queue_size: Microbatches allowed to enter prepare before consumption.
+        prepare_workers: Threads for independent CPU reads and thread-safe prepare
+            hooks in this worker process. Set to 1 for sequential preparation.
+        prefetch: How many upcoming microbatches to prepare within one dispatch.
+        finalize_workers: CPU threads for independent, thread-safe finalizers.
+            Set these CPU controls to "auto" to opt into measured trials when
+            the scheduler enables adaptive CPU management.
         transfer: Prepare CPU tensors, then send a stacked CUDA tensor to a
             batched handler or an unbatched CUDA tensor to a single-job handler.
         cuda_streams: Compute streams for independent, read-only PyTorch
@@ -357,6 +431,35 @@ def gpu_task(
     """
 
     _validate_auto_options(batch_size, concurrency, memory)
+    if not isinstance(batch_across_users, bool):
+        raise ValueError("batch_across_users must be a boolean")
+    if batch_isolation not in ("user", "project", "team", "shared"):
+        raise ValueError("Invalid batch_isolation")
+    if batch_across_users:
+        if batch_isolation not in ("user", "project"):
+            raise ValueError("Pass batch_across_users or batch_isolation")
+        batch_isolation = "project"
+    for option, value, low, high in (
+        ("decode_workers", decode_workers, 1, 16),
+        (
+            "max_preparing_batches",
+            5 if max_preparing_batches is None else max_preparing_batches,
+            1,
+            5,
+        ),
+        ("ready_queue_size", 5 if ready_queue_size is None else ready_queue_size, 1, 5),
+        ("prepare_workers", prepare_workers, 1, 16),
+        ("finalize_workers", finalize_workers, 1, 16),
+        ("prefetch", prefetch, 0, 4),
+    ):
+        if value == "auto":
+            continue
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not low <= value <= high
+        ):
+            raise ValueError(f"{option} must be an integer from {low} to {high}")
     if isinstance(batch_size, int):
         if max_batch_size is not None:
             raise ValueError("Pass batch_size or max_batch_size")
@@ -368,10 +471,27 @@ def gpu_task(
             raise ValueError("Pass memory or memory_mb")
         memory_mb = memory
     if isinstance(concurrency, int):
-        if max_concurrency is not None:
-            raise ValueError("Pass concurrency or max_concurrency")
-        max_concurrency = concurrency
-    if not 1 <= max_batch_size <= 1024 or not 0 <= max_batch_wait_ms <= 60000:
+        if max_concurrent_batches is not None:
+            raise ValueError("Pass concurrency or max_concurrent_batches")
+        max_concurrent_batches = concurrency
+    if max_concurrency is not None:
+        if max_inflight_jobs is not None:
+            raise ValueError("Pass max_concurrency or max_inflight_jobs")
+        max_inflight_jobs = max_concurrency
+    for label, cap in (
+        ("max_concurrent_batches", max_concurrent_batches),
+        ("max_inflight_jobs", max_inflight_jobs),
+    ):
+        if cap is not None and (
+            isinstance(cap, bool) or not isinstance(cap, int) or not 1 <= cap < 2**32
+        ):
+            raise ValueError(f"{label} must fit a positive uint32")
+    if (
+        isinstance(max_batch_size, bool)
+        or not isinstance(max_batch_size, int)
+        or not 1 <= max_batch_size <= 1024
+        or not 0 <= max_batch_wait_ms <= 60000
+    ):
         raise ValueError("Invalid batch limits")
     microbatch_size = _microbatch_width(
         max_batch_size, microbatch_size, cuda_streams, transfer
@@ -380,8 +500,6 @@ def gpu_task(
         raise ValueError("Resumable handlers run one job at a time")
     if model_memory_mb < 0 or (memory_mb is not None and memory_mb < 0):
         raise ValueError("Memory estimates must be non-negative")
-    if max_concurrency is not None and max_concurrency <= 0:
-        raise ValueError("max_concurrency must be positive")
 
     def decorator(fn: HandlerFn) -> RegisteredHandler:
         qualname = getattr(fn, "__qualname__", type(fn).__qualname__)
@@ -394,7 +512,14 @@ def gpu_task(
             )
         registered = cast(RegisteredHandler, fn)
         registered.gpu_task_name = handler_name
+        registered.gpu_decode = decode
+        registered.gpu_decode_workers = decode_workers
+        registered.gpu_max_preparing_batches = max_preparing_batches
+        registered.gpu_ready_queue_size = ready_queue_size
         registered.gpu_prepare = prepare
+        registered.gpu_prepare_workers = prepare_workers
+        registered.gpu_finalize_workers = finalize_workers
+        registered.gpu_prefetch = prefetch
         registered.gpu_transfer = transfer
         registered.cuda_streams = cuda_streams
         registered.gpu_before = before
@@ -409,7 +534,9 @@ def gpu_task(
             "warmup": warmup,
             "memory_auto": memory == "auto",
             "batch_auto": batch_size == "auto",
-            "concurrency_auto": concurrency == "auto",
+            "concurrency_auto": concurrency == "auto"
+            and max_concurrent_batches is None,
+            "batch_isolation": batch_isolation,
         }
         if cuda_streams > 1:
             opts["cuda_streams"] = cuda_streams
@@ -419,15 +546,39 @@ def gpu_task(
             opts["queue"] = queue
         if memory_mb is not None:
             opts["memory_mb"] = memory_mb
-        if max_concurrency is not None:
-            opts["max_concurrency"] = max_concurrency
-        _OPTIONS[handler_name] = opts
+        if max_concurrent_batches is not None:
+            opts["max_concurrent_batches"] = max_concurrent_batches
+        if max_inflight_jobs is not None:
+            opts["max_inflight_jobs"] = max_inflight_jobs
+        # CPU policy belongs to trusted workers and never to SDK job defaults.
+        _OPTIONS[handler_name] = {
+            **opts,
+            "cpu": {
+                "prepare_workers": prepare_workers,
+                "finalize_workers": finalize_workers if finalize else 1,
+                "prefetch": prefetch,
+                "microbatch_size": microbatch_size,
+                **(
+                    {"decode_workers": decode_workers}
+                    if decode is not None or decode_workers != 1
+                    else {}
+                ),
+                **(
+                    {"max_preparing_batches": max_preparing_batches}
+                    if max_preparing_batches is not None
+                    else {}
+                ),
+                **(
+                    {"ready_queue_size": ready_queue_size}
+                    if ready_queue_size is not None
+                    else {}
+                ),
+            },
+        }
         registered.microbatch_size = microbatch_size
         from ..api.client import attach_job_methods
 
         sdk_options = {**opts, **defaults}
-        if max_concurrency is not None:
-            sdk_options["concurrency_limit"] = max_concurrency
         wrapped = attach_job_methods(fn, handler_name, sdk_options)
         if wrapped is not None:
             registered = cast(RegisteredHandler, wrapped)

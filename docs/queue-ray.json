@@ -1,0 +1,185 @@
+{
+  "model": "ResNet18",
+  "inference_dtype": "float16",
+  "weights_sha256": "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec",
+  "images": 64,
+  "seed": 42,
+  "jpeg_sha256": [
+    "57a8e22fe6bae76a4515ef41a0f2577f0644448e4e15be8b6027bdb121efd846",
+    "efab252bafead28278a7d05f542da0b9fb5a48ca89c57ee995eb687cc013b32c",
+    "59223f39a99fd540e61f1fe86ffed87de96d06e6d35ffcb26af676da610c41a8",
+    "ddb0fddf508542090f492ba6c579fd680b23c9ac1bb6705ea3bb525bb62cac95",
+    "360e9c22a15825e6e1c4e460dd089ea887464b228413a3eebd5b5dba5fd394ee",
+    "27bf781eb082ca1cb29e0aa49e7c5380dd1cc539080e386dbdd2cd609eea1bd3",
+    "674c1023894610c4e056740b309e19ee17790097520512a0a0dcb5f2ac98fb49",
+    "0ac7dc0bff3b27535d1ca57858d0488916101b1fc9bd59c54ea004ac79db06a6",
+    "9b4eca4c934da10a2e5b44895a8320bdf084aa8fdf821966569173d3722d0b94",
+    "dcc016eebcc8793fa2cfd3e5eba54c723bba8b509690d477c0639a8b5b5740c0",
+    "dc3d214927fccd45b7be26c3cd153ec234a9e0128fb1945ce7b22bdcad1404fc",
+    "2bf17aae2e365cb2e5baf1ec37bb20cb2518944c979c6c220bb9ec7dc88aa2ce",
+    "c67f24745f0c87f5eb5bc1f59af4d10edd0226f8051034811b191ae138758be8",
+    "dc36a9380226ccd4aee63d40263fd8b347b866db5ae3b908f6765f617925c1f7",
+    "d4e5c5e842e7868a923af956fbc1060dc635a7cf1f5df5d1621b8fbb4e38021a",
+    "45058f38db96d6754f89d53d1bd8383fec3fcb425ec6ab1a0573bfeeabf51bdf",
+    "b41fd59916641d0a0098de43fee305303e53627ab010cafce137fba82c14e33d",
+    "e0bed17584798edfc392ce9b790a8b3387abc25ee6b97cece17e227e4a17040f",
+    "823733f91fa0815288c54f61c97783d55184998276b19f3ffba03470e38a9556",
+    "b7af528d5577463aa9f01f7e1234f30be5a552d0da3b1fc38a48395462eb3dd6",
+    "cd2a01c6761148d252d73957c1c2585d4d08a98da1ce7206afbf20f19b2c5c06",
+    "fbb4771c73fe4bdf010e5fe6ec263b526130fea39f3cd4c92f9552275602a3df",
+    "45786b6cc4450acd37f09b504f759d7b01620e5d440d9705b32be2b96a7f7d14",
+    "5598232cdbe3e0fb5e5e9ebaa36ec37c07ba34395ed681cf6a2f9eebf9c6c964",
+    "6d6cde177d4d4bca7995110521003534baf1320974a788f6c902a2dddc307700",
+    "1e606ecffef599adde99175b9954d303c770d48b427e13c0a173bf286546a900",
+    "3e8b3cec2784882448452ab39080d0fbc648f006b957b5449c55d6b8448c1f8c",
+    "382f5cb0712c45bf2b7d9e4b2be16fc507a5ddc9781aa3af91e8c0aa30ed9d60",
+    "7c377398abb1c0e0b62aa953edd4d46b2364efafafbab474ddf365cb04a22d57",
+    "2af4442317ef08f9998380b59735669229c140a8ac20159fa84efa0e04bdc7ca",
+    "01765fd36035a4af3e65eb6ab04e1f483cd0b7075b4df0bc2854e62ebcf3bf7c",
+    "5c711f55f7e84e882ed24b72f3e116137a10bd241c3478313f0c62c72530e191",
+    "a517b22b429cd6e8c0d98d9e21282dd0f53b1b5fd30daa78e7de3b4f0f96dec6",
+    "f44710aab221873af9ca82050568e0a6906219c7bf8db80096291c067b31dc9d",
+    "97b591571e88159520014929f672986565febadf72d007d1dd0503a5cab7ec81",
+    "eb778cffbca5015e9849a7e58617e08cb92500fd585efe2bfe87b3d6d9e70b82",
+    "bca37cab8ab77fb1e2553479604116c1cd6ebc7e9666cfd1b6a453d47e2c047d",
+    "b69ecd48dd27582b0e7d7bf964afbed7c24766370095ff75c9c7d3fdd04751d6",
+    "a29af75f3b4b747f921596a0d6ea8acb1ec9b0127e7ec2b37a6660703251d85b",
+    "79ac7e7ae6cd0a42130409acd45d6ba28e9e428d5db708fab0a70eb0197cfc4b",
+    "5f4fc2c23e18f8c4fa70a884c5c34f8c430b51ef25f1f3f306b77264ab4885e5",
+    "aeb2fb039b963d655b5e9ed439a34a33d855a2e0d1b5fbff280335f51fae6e12",
+    "c230c69037efdffed69ec4f6c6dae34944916f1d4a0986a87293f1571a4d3cf2",
+    "03e9bf59164c8722915e91e0ed1ed42e01e1d9be9363f884385df7ee888b7732",
+    "bb4e76033c96189a9d62b0a826a9b8b10fa495efb45cb3c86640eded0a6f144f",
+    "090953271118eb5f5d298786a6b4fcf9caae63003b1ed01443852edb7c877c22",
+    "d3290d37e7e657a6e2e2c353666e69e41704fe3dc519e7208b172a4430d2a5fc",
+    "e43eeaf7c58687d86e17808409d50b7a74cdd7a6dda57da130b118e9c8577a7c",
+    "a44e8b586d0463607669bfb1508bc9cc6fa94436735a93d83fbd27fe9cf00469",
+    "a4b7f2c992fadada0ad33e8d7a0003c7d23cf60362b30c4361da5b8f8b38a0ae",
+    "b61b922ce70a9e3004693fbb6e1bb14b729a99397465b66af94e19c803946836",
+    "256fee8a53eaff24f7a765bb188b4e8d86c8dddaba340f38c82b0e59b56d9cdc",
+    "24718502fe3be12d2ab0c17d200a89d4bce21129199cbda5f6c6def8574c975d",
+    "e2f8ed3dad75d46f59882c8df02d82ad5ad65e7b4a51eb65cab30547592505f1",
+    "7102ef40019c7ff114c1ee2f4ba55827d59fe5a076465b5c15e0045a1d8496bb",
+    "6fb0090c709dde855c42d53644aadd430891a657a85e462e3808d249160ec66f",
+    "8d9ae338fd2ea2b949bdacb061872f7b8f4d49c2f19dddc53414d9c9351730fd",
+    "d8becae85944e591467e0cdbc0c3433a4d23891e71b247567bdfc9a2d9d86bfe",
+    "a9244f736931a1bbfcaa4413bc74bead878eb5ffa5a36e01a40fcd65e43bf467",
+    "d98d20bee16849fa8b1f3765b94e69393f905e169d082383ca357bec2ad2da3a",
+    "a8e7b354107f7479dfd16d4b5f58257385f16127315ff9a8344913c4bb0d71d1",
+    "9478efca1750a92020903f44e34c3a7dbd72fba325c4fa290c37aea607f04275",
+    "3a7a5c3a28e8c471e494bd218d282aaaec735a7e8cb778119a545c5bcc8a4345",
+    "e4cff9f4b5c8e1928328d0b98af680b5490476ee116fd14916e8aa7862b59550"
+  ],
+  "inputs": "Seeded 256x256 RGB noise, JPEG quality 90, file read per image",
+  "versions": {
+    "torch": "2.16.0+cu132",
+    "torchvision": "0.29.2+cu132",
+    "Pillow": "13.0.0",
+    "httpx": "0.29.0",
+    "python": "3.11.14",
+    "gpu_utilizer": "0.3.0b1",
+    "torch_cuda": "13.2"
+  },
+  "device": "NVIDIA GeForce RTX 3070",
+  "workers": 1,
+  "torch_threads": 1,
+  "batch_size": 8,
+  "warmup_passes": 1,
+  "timed_passes": 3,
+  "timing": "From client submission to all results returned, excluding validation",
+  "http": {
+    "servers": {
+      "ray_serve": {
+        "name": "ray_serve",
+        "version": "2.61.0",
+        "device": "NVIDIA GeForce RTX 3070"
+      }
+    },
+    "protocol": "V2 binary HTTP, one outstanding request",
+    "timing": "Client file read, JPEG preparation, network round trip, response decoding and client top-1",
+    "width": "Request width only, not the server's internal forward batch"
+  },
+  "validation": "Ordered IDs, exact top-1 class and probability rel_tol=0.02 abs_tol=0.001",
+  "results": [
+    {
+      "engine": "ray_serve",
+      "mode": "single",
+      "tasks_per_pass": 64,
+      "seconds": [
+        1.567529,
+        1.503222,
+        1.532079
+      ],
+      "images_per_s": [
+        40.829,
+        42.575,
+        41.773
+      ],
+      "median_images_per_s": 41.773,
+      "images_by_request_width": {
+        "1": 192
+      },
+      "max_abs_score_error": 1.4901161193847656e-07
+    },
+    {
+      "engine": "ray_serve",
+      "mode": "manual",
+      "tasks_per_pass": 8,
+      "seconds": [
+        0.50243,
+        0.512703,
+        0.526615
+      ],
+      "images_per_s": [
+        127.381,
+        124.829,
+        121.531
+      ],
+      "median_images_per_s": 124.829,
+      "images_by_request_width": {
+        "8": 192
+      },
+      "max_abs_score_error": 0.0007790029048919678
+    },
+    {
+      "engine": "pytorch",
+      "mode": "single",
+      "tasks_per_pass": 64,
+      "seconds": [
+        0.596351,
+        0.586263,
+        0.635373
+      ],
+      "images_per_s": [
+        107.319,
+        109.166,
+        100.728
+      ],
+      "median_images_per_s": 107.319,
+      "images_by_forward_width": {
+        "1": 192
+      },
+      "max_abs_score_error": 0.0
+    },
+    {
+      "engine": "pytorch",
+      "mode": "manual",
+      "tasks_per_pass": 8,
+      "seconds": [
+        0.258018,
+        0.270109,
+        0.257412
+      ],
+      "images_per_s": [
+        248.045,
+        236.942,
+        248.629
+      ],
+      "median_images_per_s": 248.045,
+      "images_by_forward_width": {
+        "8": 192
+      },
+      "max_abs_score_error": 0.0007790029048919678
+    }
+  ]
+}

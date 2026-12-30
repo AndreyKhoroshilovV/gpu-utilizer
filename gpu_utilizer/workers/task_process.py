@@ -22,14 +22,19 @@ import asyncio
 import logging
 import multiprocessing as mp
 import os
+import pickle
 import signal
+import sys
 import threading
 import time
 import traceback
 from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, List, Optional, cast
 
+from ..utils.cleanup import finish_cleanup
 from ..utils.devices import mig_selector
+from ..utils.logging_utils import error_message
 from .mps import configure_mps, terminate_client
 from .shared_inputs import SharedInputs
 
@@ -100,12 +105,22 @@ def _child_main(
         os.environ["OMP_NUM_THREADS"] = os.environ["MKL_NUM_THREADS"] = str(threads)
 
     from ..handlers import handler_options, load_handler_modules
-    from ..memory.residency import model_sizes
+    from ..memory.residency import model_sizes, model_windows
     from .runtime import Runtime
 
     try:
         mps_state = configure_mps(runtime_config or {}, gpu_ids, mig_uuid)
         load_handler_modules(handler_modules)
+        if (runtime_config or {}).get("adaptive_cpu") and threads:
+            # Only mutate library pools before the first dispatch in a fresh
+            # process. Lazy Torch imports inherit OMP/MKL from the child.
+            torch = sys.modules.get("torch")
+            if torch is not None:
+                torch.set_num_threads(threads)
+                try:
+                    torch.set_num_interop_threads(1)
+                except RuntimeError:
+                    logger.warning("Handler import already initialized Torch inter-op")
         runtime = Runtime(worker_id, gpu_ids, yield_event, runtime_config or {})
         send_lock = threading.Lock()
         sent_at: dict[str, float] = {}
@@ -129,16 +144,26 @@ def _child_main(
                 runtime.models.snapshot(),
                 list(runtime.models.events),
                 mps_state,
+                runtime.cuda_ready,
+                model_windows(),
+                runtime.models.budget,
             )
         )
         runtime.models.events.clear()
     # The parent needs a startup error even if a plugin exits during import.
     except BaseException as e:
-        conn.send(("init_error", f"{type(e).__name__}: {e}", traceback.format_exc()))
+        conn.send(
+            ("init_error", error_message(e, include_type=True), traceback.format_exc())
+        )
         conn.close()
         return
     try:
         while True:
+            # Release read leases while the worker is idle, even if its next
+            # job arrives minutes later. No polling without shared mappings.
+            delay = runtime.models.weights.mappings.expire()
+            if delay is not None and not conn.poll(delay):
+                continue
             request = conn.recv()
             if request is None:
                 break
@@ -149,14 +174,31 @@ def _child_main(
                 result[1]["child_received_ns"] = received
                 result[1]["child_finished_ns"] = time.perf_counter_ns()
             with send_lock:
-                conn.send(result)
+                try:
+                    conn.send(result)
+                except (
+                    pickle.PicklingError,
+                    TypeError,
+                    AttributeError,
+                    RecursionError,
+                ):
+                    # A JSON-compatible subclass can still fail pickling before
+                    # any bytes reach the pipe. Preserve the residency snapshot.
+                    error = (
+                        "error",
+                        "Cannot serialize handler output",
+                        traceback.format_exc(),
+                    )
+                    conn.send((error, result[1]))
             # Do not keep the last image or output alive between requests.
             del result, request
     except (EOFError, OSError):
         pass
     finally:
-        runtime.cpu.shutdown(wait=False, cancel_futures=True)
-        conn.close()
+        try:
+            runtime.shutdown()
+        finally:
+            conn.close()
 
 
 # Each child owns its own IPC endpoints, timeouts and restart state.
@@ -176,7 +218,9 @@ class TaskProcess:
         self.gpu_ids = list(gpu_ids)
         self.mig_uuid = mig_selector(mig_uuid, self.gpu_ids)
         self.handler_modules = list(handler_modules or [])
-        self.runtime_config = runtime_config or {}
+        self.runtime_config = dict(runtime_config or {})
+        self.cpu_controls: dict[str, int] = {}
+        self.preferred_models: list[tuple[str, str, str]] | None = None
         self.shared_memory_threshold = int(
             self.runtime_config.get("shared_memory_threshold_bytes", 1024 * 1024)
         )
@@ -185,11 +229,19 @@ class TaskProcess:
         self._process: Optional[mp.process.BaseProcess] = None
         self._conn: _ConnectionBase | None = None
         self._lock = asyncio.Lock()
+        self._stop_lock = asyncio.Lock()
+        self._stopping = False
+        # A blocked recv() must never occupy the last default executor thread
+        # needed for killing that child, lease renewal or heartbeat sampling.
+        self._ipc: ThreadPoolExecutor | None = None
         self._kill_lock = threading.Lock()
         self.mps_state = "unchecked"
+        self.cuda_ready = False
         self.handlers: List[str] = []
         self.options: dict[str, dict[str, Any]] = {}
         self.model_sizes: dict[str, int] = {}
+        self.model_windows: dict[str, int] = {}
+        self.model_budget_mb = 0
         self.initial_models: list[dict[str, Any]] = []
         self.preload_events: list[dict[str, Any]] = []
         self.preload_count = 0
@@ -210,10 +262,22 @@ class TaskProcess:
 
     async def start(self) -> None:
         """Start the child and wait until its handler modules are imported."""
+        async with self._lock:
+            await self._start()
+
+    async def _start(self) -> None:
+        if self._stopping:
+            raise WorkerProcessDied(f"Worker {self.worker_id} is stopping")
         if self.is_alive():
             return
+        if self._process is not None:
+            # A child can exit while idle, before the next request observes EOF.
+            await self._reap()
+            self.restarts += 1
 
         self.mps_state = "unchecked"
+        self.started_at = None
+        self.cuda_ready = False
         parent_conn, child_conn = _MP.Pipe(duplex=True)
         self._yield_event = _MP.Event()
         process = _MP.Process(
@@ -230,32 +294,40 @@ class TaskProcess:
             name=f"gpu-worker-{self.worker_id}",
             daemon=True,
         )
-        process.start()
-        child_conn.close()  # the parent keeps only its end, so EOF is seen if the child dies
+        try:
+            process.start()
+        except BaseException:
+            parent_conn.close()
+            raise
+        finally:
+            child_conn.close()  # Only the child should keep the sending end.
 
         self._process = process
         self._conn = parent_conn
+        if self._ipc is None:
+            self._ipc = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu-ipc")
 
         try:
             message = await asyncio.wait_for(
-                asyncio.to_thread(parent_conn.recv), STARTUP_TIMEOUT
+                asyncio.get_running_loop().run_in_executor(self._ipc, parent_conn.recv),
+                STARTUP_TIMEOUT,
             )
         except asyncio.CancelledError:
-            await asyncio.to_thread(self.kill)
+            await self._reap()
             raise
         except asyncio.TimeoutError:
-            await asyncio.to_thread(self.kill)
+            await self._reap()
             raise WorkerProcessDied(
                 f"Worker process for {self.worker_id} did not start within {STARTUP_TIMEOUT:.0f}s"
             ) from None
         except (EOFError, OSError):
-            await asyncio.to_thread(self.kill)
+            await self._reap()
             raise WorkerProcessDied(
                 f"Worker process for {self.worker_id} exited during startup"
             ) from None
 
         if message[0] == "init_error":
-            await asyncio.to_thread(self.kill)
+            await self._reap()
             raise TaskExecutionError(
                 f"Worker initialization failed: {message[1]}", message[2]
             )
@@ -268,7 +340,11 @@ class TaskProcess:
             self.initial_models,
             self.preload_events,
             self.mps_state,
+            *resources,
         ) = message
+        self.cuda_ready = bool(resources and resources[0])
+        self.model_windows = resources[1] if len(resources) > 1 else {}
+        self.model_budget_mb = resources[2] if len(resources) > 2 else 0
         self.preload_count += len(self.initial_models)
         self.preload_ms += sum(m["load_ms"] for m in self.initial_models)
         self.handlers = sorted(self.options)
@@ -289,13 +365,19 @@ class TaskProcess:
     async def _exchange(self, request: tuple[Any, ...], timeout: float | None) -> Any:
         async with self._lock:
             self.meta = {}
+            if self._stopping:
+                raise WorkerProcessDied(f"Worker {self.worker_id} is stopping")
             if not self.is_alive():
-                if self._process is not None:
-                    self.restarts += 1
-                await self.start()
+                if request[0] in ("cool_down", "release_model", "evict"):
+                    # A dead worker already released its resources.
+                    return 0
+                await self._start()
+                # Serialization can fail before the first request reaches a
+                # replacement. Its startup inventory is still authoritative.
+                self.meta = {"models": self.initial_models}
 
-            conn = self._conn
-            if self._yield_event is None or conn is None:
+            conn, ipc = self._conn, self._ipc
+            if self._yield_event is None or conn is None or ipc is None:
                 raise WorkerProcessDied(f"Lost connection to worker {self.worker_id}")
             self._yield_event.clear()
 
@@ -328,46 +410,53 @@ class TaskProcess:
                         for jid, task, data in request[2]
                     ]
                     shared_stats.update(shared.counts)
-                    conn.send(("run", request[1], items))
+                    conn.send(("run", request[1], items, *request[3:]))
                     return cast(tuple, conn.recv())
 
             async def roundtrip() -> tuple[tuple[Any, ...], dict[str, Any]]:
                 nonlocal reporting
-                message = await asyncio.to_thread(send_and_receive)
+                loop = asyncio.get_running_loop()
+                message = await loop.run_in_executor(ipc, send_and_receive)
                 while message[0] == "progress":
                     if progress:
                         pending[message[1]] = message[2]
                         if reporting is None or reporting.done():
                             reporting = asyncio.create_task(report())
-                    message = await asyncio.to_thread(conn.recv)
+                    message = await loop.run_in_executor(ipc, conn.recv)
                 reply, meta = message
                 meta.update(shared_stats)
                 return reply, meta
 
             try:
                 reply, self.meta = await asyncio.wait_for(roundtrip(), timeout)
+                self.cuda_ready = bool(self.meta.get("cuda_ready", self.cuda_ready))
             except asyncio.TimeoutError:
-                await asyncio.to_thread(self.kill)
+                await self._reap()
                 raise TaskTimeout(
                     f"Task exceeded its timeout of {timeout}s; worker process killed"
                 ) from None
             except (EOFError, OSError, BrokenPipeError):
                 exitcode = self._process.exitcode if self._process else None
-                await asyncio.to_thread(self.kill)
+                await self._reap()
                 raise WorkerProcessDied(
                     f"Worker process for {self.worker_id} died while running the task "
                     f"(exit code {exitcode})"
                 ) from None
             except asyncio.CancelledError:
-                await asyncio.to_thread(self.kill)
+                await self._reap()
                 raise
             finally:
                 if reporting is not None:
-                    # A blocked metrics write must never keep a lease forever.
+                    # Cancelling a metrics write cannot cancel a completed job.
+                    # A callback ignoring cancellation must not hold its lease.
                     try:
-                        await asyncio.wait_for(reporting, 1)
-                    except asyncio.TimeoutError:
-                        logger.warning("Dropped late progress for %s", self.worker_id)
+                        await asyncio.wait([reporting], timeout=1)
+                    finally:
+                        if not reporting.done():
+                            reporting.cancel()
+                            logger.warning(
+                                "Dropped late progress for %s", self.worker_id
+                            )
 
             if reply[0] == "error":
                 raise TaskExecutionError(reply[1], reply[2])
@@ -383,19 +472,48 @@ class TaskProcess:
         sent = (
             time.perf_counter_ns() if self.runtime_config.get("profile_batches") else 0
         )
-        reply = await self._exchange(("run", handler_name, items), timeout)
+        request: tuple = ("run", handler_name, items)
+        if self.cpu_controls or self.preferred_models:
+            request += (self.cpu_controls.copy(),)
+        if self.preferred_models:
+            request += (self.preferred_models,)
+        reply = await self._exchange(request, timeout)
         if sent:
             self.meta["parent_received_ns"] = time.perf_counter_ns()
             self.meta["parent_sent_ns"] = sent
         return cast(list[tuple[Any, ...]], reply)
 
-    async def make_room(self, needed: int, protect: tuple[str, str, str]) -> int:
+    async def make_room(
+        self,
+        needed: int,
+        protect: tuple[str, str, str],
+        *,
+        preferred: list[tuple[str, str, str]] | None = None,
+    ) -> int:
         """Request eviction of cached models in the child process."""
-        return cast(int, await self._exchange(("evict", needed, protect), 30))
+        request: tuple = ("evict", needed, protect)
+        if preferred:
+            request += (preferred,)
+        return cast(int, await self._exchange(request, 30))
+
+    async def release_model(self, key: tuple[str, str, str]) -> int:
+        """Ask the live child to release a specific device replica."""
+        return cast(int, await self._exchange(("release_model", key), 30))
 
     async def warmup(self, task: dict) -> bool:
         """Load a registered model without submitting an inference task."""
-        return bool(await self._exchange(("warmup", task), STARTUP_TIMEOUT))
+        request: tuple = ("warmup", task)
+        if self.preferred_models:
+            request += (self.preferred_models,)
+        return bool(await self._exchange(request, STARTUP_TIMEOUT))
+
+    async def initialize_cuda(self) -> bool:
+        """Create the CUDA context and streams in this child only."""
+        return bool(await self._exchange(("initialize_cuda",), STARTUP_TIMEOUT))
+
+    async def cool_down(self) -> int:
+        """Drop unpinned GPU weights without restarting the child."""
+        return cast(int, await self._exchange(("cool_down",), 30))
 
     async def run(
         self,
@@ -411,6 +529,12 @@ class TaskProcess:
         )
         return results[0][1]
 
+    async def _reap(self) -> None:
+        """Do not release the exchange lock while a background kill is pending."""
+        await finish_cleanup(
+            asyncio.get_running_loop().run_in_executor(None, self.kill)
+        )
+
     def kill(self) -> None:
         """Kill the child immediately. The next run() starts a new one."""
         with self._kill_lock:
@@ -420,6 +544,7 @@ class TaskProcess:
         process, conn = self._process, self._conn
         self._conn = None
         self.meta = {}
+        self.cuda_ready = False
         if process is not None and process.is_alive():
             logger.warning(
                 "Killing worker process %s for %s", process.pid, self.worker_id
@@ -432,7 +557,10 @@ class TaskProcess:
                         "MPS cleanup unconfirmed for PID %s, forced shutdown may affect peers",
                         process.pid,
                     )
-            process.kill()
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass  # The child exited while we checked MPS.
             process.join(timeout=5)
         if conn is not None:
             try:
@@ -442,14 +570,26 @@ class TaskProcess:
 
     async def stop(self, grace: float = 5.0) -> None:
         """Ask the child to exit; kill it if it does not."""
-        process, conn = self._process, self._conn
-        if process is None:
-            return
-        if process.is_alive() and conn is not None:
+        async with self._stop_lock:
+            self._stopping = True
             try:
-                conn.send(None)
-            except (OSError, BrokenPipeError):
+                # Never interleave the shutdown frame and a request. One grace
+                # period covers both the in-flight exchange and the child's exit.
+                async with asyncio.timeout(grace):
+                    async with self._lock:
+                        process, conn = self._process, self._conn
+                        if process and process.is_alive() and conn is not None:
+                            conn.send(None)
+                            await asyncio.to_thread(process.join, grace)
+            except (TimeoutError, OSError):
                 pass
-            await asyncio.to_thread(process.join, grace)
-        await asyncio.to_thread(self.kill)
-        self._process = None
+            finally:
+                try:
+                    if self._process is not None:
+                        await self._reap()
+                finally:
+                    self._process = None
+                    if self._ipc is not None:
+                        self._ipc.shutdown(wait=False)
+                        self._ipc = None
+                    self._stopping = False

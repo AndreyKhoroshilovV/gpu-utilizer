@@ -11,6 +11,7 @@
   <script defer src="/static/js/i18n.js"></script>
   <script defer src="/static/js/diagnostics.js"></script>
   <script defer src="/static/js/keys.js"></script>
+  <script defer src="/static/js/cluster.js"></script>
   <script defer src="/static/js/app.js"></script>
 </head>
 <body>
@@ -47,6 +48,7 @@
     </a>
     <nav aria-label="Dashboard">
       <a href="#overview" aria-current="location"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg>Overview</a>
+      <a href="#cluster" id="cluster-link" hidden><svg class="icon" aria-hidden="true"><use href="#i-chip"/></svg>Cluster</a>
       <a href="#job-list"><svg class="icon" aria-hidden="true"><use href="#i-jobs"/></svg>Jobs</a>
       <a href="#queue-list"><svg class="icon" aria-hidden="true"><use href="#i-queue"/></svg>Queues</a>
       <a href="#worker-list"><svg class="icon" aria-hidden="true"><use href="#i-workers"/></svg>Workers</a>
@@ -70,6 +72,17 @@
       </div>
     </header>
     <p id="notice" role="alert" hidden></p>
+    <div id="cluster" hidden>
+      <div class="tabs" role="group" aria-label="Cluster views">
+        <button data-cluster="capacity" aria-pressed="true">Capacity</button>
+        <button data-cluster="placement" aria-pressed="false">Placement</button>
+        <button data-cluster="cost" aria-pressed="false">Cost &amp; usage</button>
+        <button data-cluster="slo" aria-pressed="false">SLO</button>
+        <button data-cluster="forecast" aria-pressed="false">Forecast</button>
+        <button data-cluster="infra" aria-pressed="false">Infrastructure</button>
+      </div>
+      <div id="cluster-content"></div>
+    </div>
     <div id="overview" hidden>
       <div id="totals" class="cards"></div>
       <div class="monitor">
@@ -260,6 +273,7 @@
           <label>Task ID<input name="task_id" placeholder="Automatic"></label>
           <label>Framework<input name="framework" placeholder="pytorch"></label>
           <label>Queue<input name="queue" value="default"></label>
+          <label id="project-label" hidden>Project<select name="project_id" id="job-project" disabled></select></label>
           <label>Group ID<input name="group_id"></label>
           <label>Delay (s)<input name="delay" type="number" min="0" step="any"></label>
           <label>Repeat every (s)<input name="repeat_every" type="number" min="0.001" step="any"></label>

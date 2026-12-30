@@ -108,7 +108,7 @@ def test_middleware_and_individual_progress(
 
     name = handler.gpu_task_name
     config = handler_options()[name]
-    assert config["max_concurrency"] == 3 and config["memory_mb"] == 42
+    assert config["max_concurrent_batches"] == 3 and config["memory_mb"] == 42
     task = GPUTask(model="test", handler=name)
     runtime = Runtime(
         "w", [0], None, {"artifact_root": str(tmp_path), "model_warmup": {}}

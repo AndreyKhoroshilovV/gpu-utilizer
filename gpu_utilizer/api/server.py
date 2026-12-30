@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, AsyncGenerator, AsyncIterator, Callable
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -27,16 +27,19 @@ from redis.exceptions import RedisError
 from .. import __version__
 from ..artifacts import ArtifactStore
 from ..config.settings import Settings
-from ..core.queue_manager import IdempotencyConflict, QueueManager
+from ..core.queue_manager import IdempotencyConflict, QueueCapacityError, QueueManager
 from ..core.scheduler import GPUScheduler
 from ..models.task import JobResult, JobSubmissionRequest, Priority, SystemStatus
+from ..utils.cleanup import finish_cleanup
 from ..workers.worker_pool import WorkerPool
 from . import inspection
 from .auth import AccessControl
 from .auth_http import ProtectedRoute, register_auth
+from .cluster import COMMANDS, Command, SetBudgets, SetPolicy
 from .metrics import prometheus
 from .operations import Operations
 from .permissions import ADMIN, CANCEL, PUBLIC, READ, SUBMIT, UPLOAD, requires
+from .tenancy import Access, TenantPolicy
 
 if TYPE_CHECKING:
     import grpc
@@ -44,6 +47,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 WEB = Path(__file__).resolve().parents[1] / "web"
 PageSize = Annotated[int, Query(ge=1, le=500)]
+
+
+async def _access(request: Request) -> Access:
+    return request.state.access
+
+
+Caller = Annotated[Access, Depends(_access)]
 
 
 class JobSubmissionResponse(BaseModel):
@@ -100,7 +110,9 @@ class GPUUtilizerServer:
         self.scheduler: GPUScheduler | None = None
         self.worker_pool: WorkerPool | None = None
         self.artifacts = ArtifactStore(self.settings.artifact_root)
+        self.tenancy = TenantPolicy(self.settings, self.artifacts)
         self.is_running = False
+        self._lifecycle = asyncio.Lock()
         self.start_time = 0.0
         self.grpc_server: grpc.aio.Server | None = None
         self.grpc_port: int | None = None
@@ -113,6 +125,10 @@ class GPUUtilizerServer:
 
     async def startup(self, *, local_device: str | None = None) -> None:
         """Connect the queue and start the configured execution services."""
+        async with self._lifecycle:
+            await self._startup(local_device)
+
+    async def _startup(self, local_device: str | None) -> None:
         if self.is_running:
             return
         cfg = self.settings
@@ -147,6 +163,7 @@ class GPUUtilizerServer:
                 enable_preemption=cfg.enable_preemption,
                 zombie_timeout=cfg.zombie_timeout,
                 vram_reserve_mb=cfg.vram_reserve_mb,
+                vram_stall_timeout=cfg.vram_stall_timeout,
                 agent_id=cfg.agent_id,
                 api_only=cfg.api_only,
                 handler_modules=cfg.handler_modules,
@@ -155,18 +172,22 @@ class GPUUtilizerServer:
             await self.scheduler.start()
             self.worker_pool = self.scheduler.worker_pool
             self.start_time = time.monotonic()
-            self.is_running = True
             if cfg.grpc_enabled:
                 from .rpc_server import start_rpc
 
                 self.grpc_server, self.grpc_port = await start_rpc(self)
             self.operations.start()
+            self.is_running = True
         except BaseException:
-            await self.shutdown()
+            await finish_cleanup(asyncio.create_task(self._shutdown()))
             raise
 
     async def shutdown(self) -> None:
         """Stop accepting work and release background tasks and network connections."""
+        async with self._lifecycle:
+            await finish_cleanup(asyncio.create_task(self._shutdown()))
+
+    async def _shutdown(self) -> None:
         self.is_running = False
         try:
             await self.operations.stop()
@@ -221,7 +242,7 @@ def create_app(
             CORSMiddleware,
             allow_origins=cfg.cors_origins,
             allow_methods=["GET", "POST", "DELETE"],
-            allow_headers=["Authorization", "Content-Type"],
+            allow_headers=["Authorization", "Content-Type", "X-GPU-Project-ID"],
         )
 
     @api.exception_handler(RedisError)
@@ -282,26 +303,26 @@ def _register_status(
         return HealthResponse(uptime=time.monotonic() - service.start_time)
 
     @api.get("/status")
-    @requires(READ)
+    @requires(service.tenancy.diagnostics)
     async def status() -> SystemStatus:
         return await scheduler().get_system_status()
 
     @api.get("/agents")
-    @requires(READ)
+    @requires(service.tenancy.diagnostics)
     async def agents() -> dict:
         return {"agents": await scheduler().agent_snapshots()}
 
     if cfg.enable_metrics:
 
         @api.get("/metrics", response_class=PlainTextResponse)
-        @requires(READ)
+        @requires(service.tenancy.diagnostics)
         async def metrics() -> PlainTextResponse:
             return PlainTextResponse(
                 prometheus(await status()), media_type="text/plain; version=0.0.4"
             )
 
     @api.get("/scaling")
-    @requires(READ)
+    @requires(service.tenancy.diagnostics)
     async def scaling() -> dict:
         return await inspection.scaling(service.worker_pool, scheduler())
 
@@ -314,17 +335,22 @@ def _register_jobs(
 ) -> None:
     @api.post("/jobs")
     @requires(SUBMIT)
-    async def submit_job(request: JobSubmissionRequest) -> JobSubmissionResponse:
+    async def submit_job(
+        request: JobSubmissionRequest, access: Caller
+    ) -> JobSubmissionResponse:
         try:
-            job_id = await queue().submit_task(
-                request.resolved_task(), request.input_data
+            [job] = await access.prepare(
+                [(request.resolved_task(), request.input_data)]
             )
+            job_id = await queue().submit_task(*job)
         except IdempotencyConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         except OverflowError as exc:
             raise HTTPException(413, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        except QueueCapacityError as exc:
+            raise HTTPException(429, exc.detail) from exc
         except RuntimeError as exc:
             if "full" in str(exc).lower():
                 raise HTTPException(429, "Queue capacity reached") from exc
@@ -337,12 +363,14 @@ def _register_jobs(
         requests: Annotated[
             list[JobSubmissionRequest], Body(min_length=1, max_length=256)
         ],
+        access: Caller,
     ) -> dict:
         """Ordered submissions. Retain the accepted prefix when the queue is full."""
         try:
-            ids, error = await queue().submit_batch(
+            jobs = await access.prepare(
                 [(r.resolved_task(), r.input_data) for r in requests]
             )
+            ids, error = await queue().submit_batch(jobs)
         except (ValueError, TypeError, OverflowError) as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"job_ids": ids, **({"error": error} if error else {})}
@@ -351,8 +379,10 @@ def _register_jobs(
     @requires(READ)
     async def results(
         job_ids: Annotated[list[str], Body(min_length=1, max_length=256)],
+        access: Caller,
         wait: Annotated[float, Query(ge=0, le=60)] = 0,
     ) -> list[JobResult]:
+        await access.check(queue(), job_ids)
         if not wait:
             return [r for r in await queue().get_results(job_ids) if r is not None]
         ready: list[JobResult] = []
@@ -370,14 +400,15 @@ def _register_jobs(
         return ready
 
     @api.get("/telemetry")
-    @requires(READ)
+    @requires(service.tenancy.diagnostics)
     async def telemetry(hours: Annotated[int, Query(ge=1, le=24)] = 1) -> dict:
         return await service.telemetry(hours)
 
     @api.get("/jobs/{job_id}/events")
     @requires(READ)
-    async def events(job_id: str) -> Response:
+    async def events(job_id: str, access: Caller) -> Response:
         q = queue()
+        await access.check(q, [job_id])
         if not await q.get_job_info(job_id):
             raise HTTPException(404, "Job not found")
 
@@ -394,12 +425,13 @@ def _register_jobs(
 
     @api.get("/jobs")
     @requires(READ)
-    async def recent(limit: PageSize = 50) -> dict:
-        return {"jobs": await queue().get_recent_jobs(limit=limit)}
+    async def recent(access: Caller, limit: PageSize = 50) -> dict:
+        return {"jobs": await access.recent(queue(), limit)}
 
     @api.get("/jobs/{job_id}")
     @requires(READ)
-    async def info(job_id: str) -> dict:
+    async def info(job_id: str, access: Caller) -> dict:
+        await access.check(queue(), [job_id])
         data = await queue().get_job_info(job_id)
         if data is None:
             raise HTTPException(404, "Job not found")
@@ -407,7 +439,8 @@ def _register_jobs(
 
     @api.get("/jobs/{job_id}/result")
     @requires(READ)
-    async def result(job_id: str) -> JobResult:
+    async def result(job_id: str, access: Caller) -> JobResult:
+        await access.check(queue(), [job_id])
         value = await queue().get_result(job_id)
         if value is None:
             raise HTTPException(404, "No result available")
@@ -415,17 +448,20 @@ def _register_jobs(
 
     @api.get("/jobs/{job_id}/history")
     @requires(READ)
-    async def history(job_id: str) -> dict:
+    async def history(job_id: str, access: Caller) -> dict:
+        await access.check(queue(), [job_id])
         return {"history": await queue().get_history(job_id)}
 
     @api.delete("/jobs/{job_id}")
     @requires(CANCEL)
-    async def cancel(job_id: str) -> dict:
+    async def cancel(job_id: str, access: Caller) -> dict:
+        await access.check(queue(), [job_id])
         return {"cancelled": await scheduler().cancel_job(job_id)}
 
     @api.delete("/schedules/{job_id}")
     @requires(CANCEL)
-    async def cancel_schedule(job_id: str) -> dict:
+    async def cancel_schedule(job_id: str, access: Caller) -> dict:
+        await access.check(queue(), [job_id], schedules=True)
         return {"cancelled": await queue().cancel_schedule(job_id)}
 
     @api.get("/dead")
@@ -435,9 +471,12 @@ def _register_jobs(
 
     @api.post("/jobs/{job_id}/retry")
     @requires(ADMIN)
-    async def retry(job_id: str) -> JobSubmissionResponse:
+    async def retry(job_id: str, access: Caller) -> JobSubmissionResponse:
+        await access.check(queue(), [job_id])
         try:
             new_id = await queue().retry_dead(job_id)
+        except QueueCapacityError as exc:
+            raise HTTPException(429, exc.detail) from exc
         except RuntimeError as exc:
             if "full" in str(exc).lower():
                 raise HTTPException(429, "Queue capacity reached") from exc
@@ -448,13 +487,48 @@ def _register_jobs(
 
     @api.get("/groups/{group_id:path}")
     @requires(READ)
-    async def group(group_id: str) -> dict:
-        return {"jobs": await queue().get_group(group_id)}
+    async def group(group_id: str, access: Caller) -> dict:
+        return {"jobs": await access.group(queue(), group_id)}
 
     @api.delete("/groups/{group_id:path}")
     @requires(CANCEL)
-    async def cancel_group(group_id: str) -> dict:
-        return {"cancelled": await queue().cancel_group(group_id)}
+    async def cancel_group(group_id: str, access: Caller) -> dict:
+        return {"cancelled": await access.cancel_group(queue(), group_id)}
+
+
+def _cluster_route(
+    api: FastAPI, scheduler: Callable[[], GPUScheduler], command: type[Command]
+) -> None:
+    """Bind the concrete body and response types before FastAPI reads the signature."""
+
+    required = command in (SetPolicy, SetBudgets) or any(
+        field.is_required() for field in command.model_fields.values()
+    )
+    body = Body() if required else Body(default_factory=command)
+
+    @requires(ADMIN)
+    async def run(payload: Command = body) -> dict:
+        try:
+            return await scheduler().control(command.operation, payload.payload())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    run.__annotations__["payload"] = command
+    api.post(
+        "/cluster/" + command.operation,
+        name="cluster_" + command.operation.replace("-", "_"),
+        tags=["Cluster"],
+        description="Requires gpu:admin. " + (command.__doc__ or ""),
+        response_model=command.response,
+        response_model_exclude_unset=True,
+        responses={
+            400: {"description": "Invalid command or parameters"},
+            401: {"description": "Missing or invalid credentials"},
+            403: {"description": "Requires gpu:admin"},
+            413: {"description": "Request exceeds MAX_REQUEST_BYTES"},
+            "4XX": {"description": "Client error"},
+        },
+    )(run)
 
 
 def _register_admin(
@@ -468,23 +542,25 @@ def _register_admin(
 
     @api.post("/artifacts")
     @requires(UPLOAD)
-    async def upload(request: Request) -> dict:
+    async def upload(request: Request, access: Caller) -> dict:
         limit = cfg.max_artifact_mb * 1024 * 1024
+        store = access.artifacts(request.headers.get("x-gpu-project-id"))
         try:
-            return {"url": await service.artifacts.put_stream(request.stream(), limit)}
+            return {"url": await store.put_stream(request.stream(), limit)}
         except OverflowError as exc:
             raise HTTPException(413, str(exc)) from exc
 
     @api.get("/artifacts/{digest}", response_class=Response)
     @requires(READ)
-    async def download(digest: str) -> Response:
+    async def download(digest: str, request: Request, access: Caller) -> Response:
         url = f"artifact://{digest}"
+        store = access.artifacts(request.headers.get("x-gpu-project-id"))
         try:
-            size = await asyncio.to_thread(service.artifacts.size, url)
+            size = await asyncio.to_thread(store.size, url)
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(404, "Artifact not found") from exc
         return StreamingResponse(
-            service.artifacts.stream(url, 256 * 1024),
+            store.stream(url, 256 * 1024),
             media_type="application/octet-stream",
             headers={
                 "Content-Length": str(size),
@@ -492,6 +568,20 @@ def _register_admin(
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    for command in COMMANDS.values():
+        _cluster_route(api, scheduler, command)
+
+    # Keep the generic endpoint for scheduler extensions and unknown operations.
+    @api.post("/cluster/{operation}", include_in_schema=False)
+    @requires(ADMIN)
+    async def cluster(
+        operation: str, payload: Annotated[dict, Body(default_factory=dict)]
+    ) -> dict:
+        try:
+            return await scheduler().control(operation, payload)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @api.post("/admin/gpus/{gpu_id}/drain")
     @requires(ADMIN)
@@ -528,17 +618,17 @@ def _register_admin(
         return {"removed": await queue().clear_queue(priority)}
 
     @api.get("/admin/memory")
-    @requires(READ)
+    @requires(service.tenancy.diagnostics)
     async def memory() -> dict:
         return inspection.memory(await scheduler().get_system_status())
 
     @api.get("/admin/memory/task/{task_id}")
-    @requires(READ)
+    @requires(service.tenancy.diagnostics)
     async def memory_by_task(task_id: str) -> dict:
         return await inspection.task_memory(queue(), task_id)
 
     @api.get("/admin/settings")
-    @requires(READ)
+    @requires(service.tenancy.diagnostics)
     async def runtime(request: Request) -> dict:
         return {
             **inspection.runtime(cfg, service.worker_pool),

@@ -3,9 +3,11 @@
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, ClassVar, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+
+from .json_values import normalize_keys
 
 
 class TaskType(str, Enum):
@@ -47,6 +49,8 @@ class JobStatus(str, Enum):
 class GPUTask(BaseModel):
     """GPU task specification."""
 
+    _json_keys = field_serializer("resume_state", when_used="json")(normalize_keys)
+
     # Task identification
     task_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     task_type: TaskType = TaskType.INFERENCE
@@ -77,7 +81,23 @@ class GPUTask(BaseModel):
     callback_url: str | None = None
     deadline: Optional[datetime] = Field(default=None, description="Task deadline")
     queue: str = Field(default="default", min_length=1, max_length=128)
-    concurrency_limit: int | None = Field(default=None, gt=0)
+    max_concurrent_batches: int | None = Field(
+        default=None,
+        gt=0,
+        le=2**32 - 1,
+        strict=True,
+        description="Concurrent dispatches of this handler",
+    )
+    max_inflight_jobs: int | None = Field(
+        default=None,
+        gt=0,
+        le=2**32 - 1,
+        strict=True,
+        description="Running jobs across this handler's batches",
+    )
+    concurrency_limit: int | None = Field(
+        default=None, gt=0, description="Additional per-request cap on in-flight jobs"
+    )
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=512)
     group_id: str | None = None
     scheduled_at: datetime | None = None
@@ -125,6 +145,29 @@ class GPUTask(BaseModel):
         default="tensor", description="Data format (tensor, numpy, raw)"
     )
 
+    # Redis supplies queue age on a peek. It must not be a client-writable
+    # field and should not allocate Pydantic private storage on every decode.
+    _enqueued_at: ClassVar[float | None] = None
+    # Redis TIME may repeat across a claim and release. A stale admission
+    # decision must also match the last attempt observed on the ready list.
+    _queue_attempt: ClassVar[bytes] = b""
+    tenant_id: str | None = Field(default=None, min_length=1, max_length=128)
+    service_class: str | None = Field(default=None, min_length=1, max_length=128)
+    scheduling: (
+        Literal["balanced", "throughput", "latency", "cost", "consolidation", "energy"]
+        | None
+    ) = None
+    preemption_policy: Literal["allow", "never", "cooperative"] | None = None
+    target_p50_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    target_p95_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    target_p99_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    max_queue_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    minimum_throughput: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    maximum_error_rate: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    maximum_cost_per_job: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
     # Metadata
     user_id: Optional[str] = Field(default=None, description="User identifier")
     team_id: Optional[str] = Field(default=None, description="Team identifier")
@@ -161,11 +204,24 @@ class GPUTask(BaseModel):
             return value.replace(tzinfo=timezone.utc)
         return value
 
+    @property
+    def inflight_limit(self) -> int | None:
+        """Combine job-count constraints without reducing the batch count."""
+        if self.max_inflight_jobs is None:
+            return self.concurrency_limit
+        return min(
+            self.max_inflight_jobs, self.concurrency_limit or self.max_inflight_jobs
+        )
+
     model_config = ConfigDict(use_enum_values=True)
 
 
 class JobResult(BaseModel):
     """Job execution result."""
+
+    _json_keys = field_serializer("result_data", "resume_state", when_used="json")(
+        normalize_keys
+    )
 
     job_id: str
     task_id: str
@@ -191,8 +247,20 @@ class JobResult(BaseModel):
     peak_memory_mb: int | None = None
     model_cache_hit: bool | None = None
     model_load_time: float | None = None
+    model_restore_time: float | None = (
+        None  # Seconds spent restoring RAM weights, included in model_load_time
+    )
 
     # Resource usage
+    attempt_id: str | None = None
+    dispatch_id: str | None = None
+    gpu_seconds: float | None = None
+    cpu_seconds: float | None = None
+    ram_mb: float | None = None
+    cpu_prepare_seconds: float | None = None
+    transfer_seconds: float | None = None
+    energy_joules: float | None = None
+    cpu_finalize_seconds: float | None = None
     gpu_memory_used: Optional[int] = None  # MB
     gpu_utilization: Optional[float] = None  # percentage
 
@@ -205,6 +273,8 @@ class JobResult(BaseModel):
 
 class JobSubmissionRequest(BaseModel):
     """Job submission request."""
+
+    _json_keys = field_serializer("input_data", when_used="json")(normalize_keys)
 
     task: GPUTask
     input_data: Optional[Any] = None
@@ -233,6 +303,8 @@ class QueueStats(BaseModel):
     failed_count: int
     average_wait_time: float  # seconds
     average_execution_time: float  # seconds
+    wait_samples: int = 0
+    execution_samples: int = 0
 
 
 class GPUStatusInfo(BaseModel):

@@ -6,6 +6,18 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+THERMAL_LIMIT_C = 90
+
+
+def reclaimable_model_mb(model: dict, *, protect: bool = False) -> int:
+    """Snapshot memory includes graphs, which can be dropped even for pinned weights."""
+    if model.get("on_cpu"):
+        return 0
+    size = int(model.get("memory_mb") or 0)
+    if protect or model.get("pinned"):
+        return min(size, int(model.get("cuda_graph_mb") or 0))
+    return size
+
 
 class WorkerStatus(str, Enum):
     """Worker status."""
@@ -16,6 +28,16 @@ class WorkerStatus(str, Enum):
     STOPPING = "stopping"
     FAILED = "failed"
     ZOMBIE = "zombie"
+
+
+class WorkerPhase(str, Enum):
+    """Resources retained in the execution process, independent of pool status."""
+
+    COLD = "cold"
+    INITIALIZED = "initialized"
+    CUDA_READY = "cuda_ready"
+    WARM = "warm"
+    ACTIVE = "active"
 
 
 class GPUInfo(BaseModel):
@@ -55,6 +77,7 @@ class WorkerInfo(BaseModel):
 
     # Status
     status: WorkerStatus
+    phase: WorkerPhase = WorkerPhase.COLD
     started_at: Optional[datetime] = None
     last_heartbeat: Optional[datetime] = None
 

@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "budgets": [
+    {"scope": "cluster", "max_active_gpus": 4},
+    {"scope": "team", "id": "vision", "max_queued_jobs": 200, "max_concurrent_jobs": 12},
+    {"scope": "team", "id": "analytics", "max_concurrent_jobs": 4, "daily_spend": 20.0, "policy": "defer_until_reset"}
+  ]
+}

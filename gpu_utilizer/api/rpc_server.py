@@ -13,10 +13,11 @@ from grpc.aio import ServicerContext as Context
 from redis.exceptions import RedisError
 
 from .. import __version__
-from ..core.queue_manager import IdempotencyConflict, QueueManager
+from ..core.queue_manager import IdempotencyConflict, QueueCapacityError, QueueManager
 from ..models.task import Priority
 from . import inspection, wire
 from .access_keys import AccessKeyLimit, KeyRequest
+from .cluster import COMMANDS, decode_payload
 from .permissions import (
     ADMIN,
     CANCEL,
@@ -28,6 +29,7 @@ from .permissions import (
     InvalidCredential,
     Principal,
 )
+from .tenancy import Access, Forbidden, NotFound
 from .v1 import jobs_pb2 as pb
 from .v1 import jobs_pb2_grpc as rpc
 
@@ -37,6 +39,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 Code = grpc.StatusCode
+
+
+def _project(ctx: Context) -> str | None:
+    headers = [
+        value
+        for name, value in (ctx.invocation_metadata() or ())
+        if name == "x-gpu-project-id"
+    ]
+    if not headers:
+        return None
+    if len(headers) != 1 or not isinstance(headers[0], str):
+        raise ValueError("Expected a single project ID")
+    return headers[0]
 
 
 # The service implements the full generated Jobs contract.
@@ -51,7 +66,7 @@ class Jobs(rpc.JobsServicer):
     @asynccontextmanager
     async def request(
         self, ctx: Context, scope: str
-    ) -> AsyncGenerator[tuple[QueueManager, Principal | None], None]:
+    ) -> AsyncGenerator[tuple[QueueManager, Access], None]:
         """Check access and translate service failures into gRPC status codes."""
         service = self.service
         principal = None
@@ -84,9 +99,15 @@ class Jobs(rpc.JobsServicer):
             await ctx.abort(Code.UNAVAILABLE, "Service unavailable")
         assert service.queue_manager
         try:
-            yield service.queue_manager, principal
+            yield service.queue_manager, service.tenancy.access(principal)
+        except Forbidden as exc:
+            await ctx.abort(Code.PERMISSION_DENIED, str(exc))
+        except NotFound as exc:
+            await ctx.abort(Code.NOT_FOUND, str(exc))
         except AccessKeyLimit:
             await ctx.abort(Code.RESOURCE_EXHAUSTED, "Too many active keys")
+        except QueueCapacityError as exc:
+            await ctx.abort(Code.RESOURCE_EXHAUSTED, exc.detail)
         except RedisError:
             await ctx.abort(Code.UNAVAILABLE, "Queue unavailable")
         except FileNotFoundError:
@@ -112,19 +133,19 @@ class Jobs(rpc.JobsServicer):
             )
 
     async def Status(self, request: pb.Empty, context: Context) -> pb.Document:
-        async with self.request(context, READ):
+        async with self.request(context, self.service.tenancy.diagnostics):
             assert self.service.scheduler
             status = await self.service.scheduler.get_system_status()
             return pb.Document(json=status.model_dump_json().encode())
 
     async def Agents(self, request: pb.Empty, context: Context) -> pb.Document:
-        async with self.request(context, READ):
+        async with self.request(context, self.service.tenancy.diagnostics):
             assert self.service.scheduler
             agents = await self.service.scheduler.agent_snapshots()
             return pb.Document(json=wire.encode({"agents": agents}))
 
     async def Scaling(self, request: pb.Empty, context: Context) -> pb.Document:
-        async with self.request(context, READ):
+        async with self.request(context, self.service.tenancy.diagnostics):
             assert self.service.scheduler
             data = await inspection.scaling(
                 self.service.worker_pool, self.service.scheduler
@@ -132,13 +153,13 @@ class Jobs(rpc.JobsServicer):
             return pb.Document(json=wire.encode(data))
 
     async def Memory(self, request: pb.Empty, context: Context) -> pb.Document:
-        async with self.request(context, READ):
+        async with self.request(context, self.service.tenancy.diagnostics):
             assert self.service.scheduler
             status = await self.service.scheduler.get_system_status()
             return pb.Document(json=wire.encode(inspection.memory(status)))
 
     async def TaskMemory(self, request: pb.TaskId, context: Context) -> pb.Document:
-        async with self.request(context, READ) as (q, _):
+        async with self.request(context, self.service.tenancy.diagnostics) as (q, _):
             if not request.task_id:
                 raise ValueError("Missing task_id")
             return pb.Document(
@@ -146,19 +167,19 @@ class Jobs(rpc.JobsServicer):
             )
 
     async def Runtime(self, request: pb.Empty, context: Context) -> pb.Document:
-        async with self.request(context, READ):
+        async with self.request(context, self.service.tenancy.diagnostics):
             data = inspection.runtime(self.service.settings, self.service.worker_pool)
             return pb.Document(json=wire.encode(data))
 
     @asynccontextmanager
     async def _key_admin(self, ctx: Context) -> AsyncGenerator[Principal, None]:
-        async with self.request(ctx, ADMIN) as (_, principal):
+        async with self.request(ctx, ADMIN) as (_, access):
             if self.service.settings.allow_unauthenticated:
                 await ctx.abort(
                     Code.PERMISSION_DENIED, "Key management requires authentication"
                 )
-            assert principal is not None
-            yield principal
+            assert access.principal is not None
+            yield access.principal
 
     async def IssueKey(self, request: pb.KeyGrant, context: Context) -> pb.Document:
         async with self._key_admin(context) as user:
@@ -211,37 +232,74 @@ class Jobs(rpc.JobsServicer):
             await pool.scale_to(request.count)
             return pb.WorkerCount(count=len(pool.workers))
 
+    async def Cluster(
+        self, request: pb.ClusterRequest, context: Context
+    ) -> pb.Document:
+        async with self.request(context, ADMIN):
+            assert self.service.scheduler
+            if len(request.payload_json) > self.service.settings.max_request_bytes:
+                raise OverflowError("Request exceeds MAX_REQUEST_BYTES")
+            payload = decode_payload(request.payload_json)
+            model = COMMANDS.get(request.operation)
+            if model is not None:
+                payload = model.model_validate(payload).payload()
+            data = await self.service.scheduler.control(request.operation, payload)
+            if model is not None:
+                try:
+                    model.response.model_validate(data)
+                except ValueError as exc:
+                    raise RuntimeError("Invalid cluster response") from exc
+            return pb.Document(json=wire.encode(data))
+
     async def Submit(self, request: pb.Submission, context: Context) -> pb.JobId:
-        async with self.request(context, SUBMIT) as (q, _):
+        async with self.request(context, SUBMIT) as (q, access):
             if request.ByteSize() > q.max_request_bytes:
                 raise OverflowError("Request exceeds MAX_REQUEST_BYTES")
-            return pb.JobId(job_id=await q.submit_task(*wire.unpack_job(request)))
+            [job] = await access.prepare([wire.unpack_job(request)])
+            return pb.JobId(job_id=await q.submit_task(*job))
 
     async def SubmitBatch(
         self, request: pb.SubmissionBatch, context: Context
     ) -> pb.Accepted:
-        async with self.request(context, SUBMIT) as (q, _):
+        async with self.request(context, SUBMIT) as (q, access):
             if request.ByteSize() > q.max_request_bytes:
                 raise OverflowError("Request exceeds MAX_REQUEST_BYTES")
             if not 1 <= len(request.jobs) <= 256:
                 raise ValueError("Expected 1 to 256 jobs")
-            ids, error = await q.submit_batch(
-                [wire.unpack_job(j) for j in request.jobs]
-            )
+            jobs = await access.prepare([wire.unpack_job(j) for j in request.jobs])
+            ids, error = await q.submit_batch(jobs)
             return pb.Accepted(job_ids=ids, error=error)
 
     async def GetResults(self, request: pb.JobIds, context: Context) -> pb.Results:
-        async with self.request(context, READ) as (q, _):
-            rows = await q.get_results(list(request.job_ids))
-            return pb.Results(
-                results=[wire.pack_result(r) for r in rows if r is not None]
-            )
+        async with self.request(context, READ) as (q, access):
+            ids = list(request.job_ids)
+            await access.check(q, ids)
+            rows = await q.get_results(ids)
+            page = pb.Results()
+            size = 0
+            for result in rows:
+                if result is None:
+                    continue
+                row = wire.pack_result(result)
+                page.results.append(row)
+                # Bound the encoded page while building it. Check the exact
+                # protobuf overhead only when the upper bound crosses the cap.
+                size += row.ByteSize() + 8
+                if size > wire.MESSAGE_BYTES:
+                    size = page.ByteSize()
+                    if size > wire.MESSAGE_BYTES:
+                        await context.abort(
+                            Code.RESOURCE_EXHAUSTED, wire.RESULT_PAGE_LIMIT
+                        )
+            return page
 
     async def WatchResults(
         self, request: pb.JobIds, context: Context
     ) -> AsyncIterator[pb.Results]:
-        async with self.request(context, READ) as (q, _):
-            async with aclosing(q.watch_results(list(request.job_ids))) as updates:
+        async with self.request(context, READ) as (q, access):
+            ids = list(request.job_ids)
+            await access.check(q, ids)
+            async with aclosing(q.watch_results(ids)) as updates:
                 async for ready in updates:
                     page = pb.Results()
                     size = 0
@@ -258,13 +316,14 @@ class Jobs(rpc.JobsServicer):
                         yield page
 
     async def CancelGroup(self, request: pb.GroupId, context: Context) -> pb.Removed:
-        async with self.request(context, CANCEL) as (q, _):
-            return pb.Removed(count=await q.cancel_group(request.group_id))
+        async with self.request(context, CANCEL) as (q, access):
+            return pb.Removed(count=await access.cancel_group(q, request.group_id))
 
     async def WatchJob(
         self, request: pb.JobId, context: Context
     ) -> AsyncIterator[pb.Document]:
-        async with self.request(context, READ) as (q, _):
+        async with self.request(context, READ) as (q, access):
+            await access.check(q, [request.job_id])
             found = False
             async with aclosing(q.watch_job(request.job_id)) as events:
                 async for event in events:
@@ -292,25 +351,29 @@ class Jobs(rpc.JobsServicer):
             return pb.Changed(changed=True)
 
     async def Telemetry(self, request: pb.Window, context: Context) -> pb.Document:
-        async with self.request(context, READ):
+        async with self.request(context, self.service.tenancy.diagnostics):
             return pb.Document(
                 json=wire.encode(await self.service.telemetry(request.hours))
             )
 
     async def Info(self, request: pb.JobId, context: Context) -> pb.Document:
-        async with self.request(context, READ) as (q, _):
+        async with self.request(context, READ) as (q, access):
+            await access.check(q, [request.job_id])
             data = await q.get_job_info(request.job_id)
             if data is None:
                 await context.abort(Code.NOT_FOUND, "Job not found")
             return pb.Document(json=wire.encode(data))
 
     async def History(self, request: pb.JobId, context: Context) -> pb.Document:
-        async with self.request(context, READ) as (q, _):
+        async with self.request(context, READ) as (q, access):
+            await access.check(q, [request.job_id])
             return pb.Document(json=wire.encode(await q.get_history(request.job_id)))
 
     async def Group(self, request: pb.GroupId, context: Context) -> pb.Document:
-        async with self.request(context, READ) as (q, _):
-            return pb.Document(json=wire.encode(await q.get_group(request.group_id)))
+        async with self.request(context, READ) as (q, access):
+            return pb.Document(
+                json=wire.encode(await access.group(q, request.group_id))
+            )
 
     @staticmethod
     def _limit(page: pb.Page) -> int:
@@ -319,9 +382,9 @@ class Jobs(rpc.JobsServicer):
         return page.limit
 
     async def Recent(self, request: pb.Page, context: Context) -> pb.Document:
-        async with self.request(context, READ) as (q, _):
+        async with self.request(context, READ) as (q, access):
             return pb.Document(
-                json=wire.encode(await q.get_recent_jobs(self._limit(request)))
+                json=wire.encode(await access.recent(q, self._limit(request)))
             )
 
     async def Dead(self, request: pb.Page, context: Context) -> pb.Document:
@@ -331,28 +394,32 @@ class Jobs(rpc.JobsServicer):
             )
 
     async def Retry(self, request: pb.JobId, context: Context) -> pb.JobId:
-        async with self.request(context, ADMIN) as (q, _):
+        async with self.request(context, ADMIN) as (q, access):
+            await access.check(q, [request.job_id])
             jid = await q.retry_dead(request.job_id)
             if jid is None:
                 await context.abort(Code.NOT_FOUND, "Job unavailable for replay")
             return pb.JobId(job_id=jid)
 
     async def Cancel(self, request: pb.JobId, context: Context) -> pb.Changed:
-        async with self.request(context, CANCEL):
+        async with self.request(context, CANCEL) as (q, access):
+            await access.check(q, [request.job_id])
             assert self.service.scheduler
             return pb.Changed(
                 changed=await self.service.scheduler.cancel_job(request.job_id)
             )
 
     async def CancelSchedule(self, request: pb.JobId, context: Context) -> pb.Changed:
-        async with self.request(context, CANCEL) as (q, _):
+        async with self.request(context, CANCEL) as (q, access):
+            await access.check(q, [request.job_id], schedules=True)
             return pb.Changed(changed=await q.cancel_schedule(request.job_id))
 
     async def Upload(
         self, request_iterator: AsyncIterator[pb.Chunk], context: Context
     ) -> pb.Artifact:
-        async with self.request(context, UPLOAD):
-            url = await self.service.artifacts.put_stream(
+        async with self.request(context, UPLOAD) as (_, access):
+            store = access.artifacts(_project(context))
+            url = await store.put_stream(
                 (part.data async for part in request_iterator),
                 self.service.settings.max_artifact_mb * 1024 * 1024,
             )
@@ -361,8 +428,9 @@ class Jobs(rpc.JobsServicer):
     async def Download(
         self, request: pb.Artifact, context: Context
     ) -> AsyncIterator[pb.Chunk]:
-        async with self.request(context, READ):
-            chunks = self.service.artifacts.stream(request.url, wire.CHUNK_BYTES)
+        async with self.request(context, READ) as (_, access):
+            store = access.artifacts(_project(context))
+            chunks = store.stream(request.url, wire.CHUNK_BYTES)
             async with aclosing(chunks):
                 async for data in chunks:
                     yield pb.Chunk(data=data)

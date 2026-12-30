@@ -4,6 +4,8 @@
 
 `python -m scripts.load_benchmark` starts a private Redis instance, the scheduler and a process pool on one GPU. It measures the path from batch submission through QueueManager to reading results from Redis. For client measurements over HTTP and gRPC, use the [separate SDK benchmark](benchmark.md). For BiRefNet, Real-ESRGAN, full Whisper transcription and Stable Diffusion, see [external model setup](external-models.md).
 
+[Comparing queues](#comparing-queues) · [Parallel input preparation](#parallel-input-preparation) · [Triton and Ray Serve](#triton-and-ray-serve) · [More weights than VRAM](#more-weights-than-vram)
+
 ## Setup
 
 Use an idle GPU. The benchmark's isolated Redis instance cannot see GPU locks held by other installations. Put `redis-server` on PATH. On Windows the benchmark also checks `.bench-cache/redis-test/Redis-8.12.2-Windows-x64-msys2/redis-server.exe`. Redis listens on a random port on `127.0.0.1` only, uses a random password and writes to a temporary directory. The benchmark accepts no Redis URL. On exit it stops only its own child process.
@@ -166,6 +168,121 @@ Next the benchmark pauses dispatch, enqueues another job, writes an RDB snapshot
 
 ## Verified results
 
+### Parallel input preparation
+
+The [earlier file test](load-files.json) spent 1.434 of 1.545 seconds reading and preparing data. We repeated it on the **same JPEG and WAV**, verified by SHA-256, with a Ryzen 9 3900 and an RTX 3070. Each pass sends 24 jobs in one page, eight each for ResNet-18, 3× super-resolution and the Whisper Tiny encoder. One warm worker dispatches three batches of eight. OpenMP and MKL each use one thread.
+
+| CPU preparation threads | Microbatch size | Prefetch | Preparation | Wall time | Jobs/s | P95, ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 8 | 1 | 1.602 s | 1.723 s | 13.93 | 1,704 |
+| 4 | 8 | 1 | 0.530 s | 0.657 s | 36.52 | 638 |
+| 4 | 4 | 2 | 0.530 s | 0.638 s | 37.60 | 618 |
+
+Each cell is the median of three fresh starts with warm-up excluded. Changing only the preparation pool raised throughput **2.62×**. In the four-thread, eight-input case, [individual runs](load-preparation.json) ranged from 35.93 to 46.27 jobs/s. CPU preparation counts overlapping reads, decoding and stacking once per batch. These timings can overlap GPU work.
+
+Sequential PyTorch reached **14.55 jobs/s** across the nine reference passes. It starts with encoded bytes in memory and processes one input per forward. The queue also reads the artifacts. Shapes matched. The largest absolute difference in output RMS was 0.000292 or less. Repeated reads used a warm filesystem cache. They do not measure storage bandwidth.
+
+The last row has only two microbatches per dispatch. To isolate lookahead, a second series held `prepare_workers=4` and `microbatch_size=2` fixed, leaving four microbatches per dispatch. These `burst` runs checked completion and finite positive RMS, without a separate PyTorch pass. Each row again covers three runs.
+
+| Prefetch | Preparation, s | Jobs/s | P95, ms |
+|---:|---:|---:|---:|
+| 0 | 0.914 | 22.05 | 1068 |
+| 1 | 0.435 | 42.31 | 549 |
+| 3 | 0.535 | 36.58 | 637 |
+
+One microbatch ahead gave the highest median in this small sample. The ranges with depths 1 and 3 overlap. Start with `prefetch=1` and check memory use before trying more.
+
+For reproduction, use the [setup](#setup) and replace both input paths. Repeat three times per row, switching the three preparation options to match the tables. The local input files are not distributed. See [CPU preparation and memory use](gpu-execution.md#reading-and-decoding-on-cpu) before increasing the limits.
+
+```powershell
+$env:OMP_NUM_THREADS = '1'
+$env:MKL_NUM_THREADS = '1'
+python -m scripts.load_benchmark --scenario compare --jobs 24 --workers 1 --cpu-threads 1 --image photo.jpg --audio audio.wav --prepare-workers 4 --microbatch-size 8 --prefetch 1 --output compare.json
+python -m scripts.load_benchmark --scenario burst --jobs 24 --workers 1 --cpu-threads 1 --image photo.jpg --audio audio.wav --prepare-workers 4 --microbatch-size 2 --prefetch 3 --output burst.json
+```
+
+### Comparing queues
+
+The [comparison script](../scripts/queue_comparison.py) runs the same FP16 ResNet-18 on **64 distinct JPEGs** on an RTX 3070. Each forward reads the files, decodes and normalizes them, transfers the tensors and returns the top class and its probability. Each engine has one warm model and one PyTorch CPU thread. The images are seeded 256 × 256 RGB noise, JPEG quality 90. They exercise the pipeline without measuring classifier accuracy.
+
+| How the 64 images reach the model | GPU Utilizer | Celery solo | Direct PyTorch |
+|---|---:|---:|---:|
+| 64 single-image calls, batching off | 69.1 | 84.7 | 140.7 |
+| 8 calls with 8 images packed by the caller | 218.5 | 124.9 | 352.7 |
+| 64 individual jobs grouped by the scheduler | 183.6 | — | — |
+
+Values are **median images/s** over three timed passes after one full warm-up per mode. The first two rows hold the model's batch width constant across engines. Celery finished single-image jobs faster. Direct PyTorch was fastest when the caller already had a batch. In the last row GPU Utilizer formed batches of eight for all 192 timed images. The other engines ran only the first two modes.
+
+The timer starts before client submission and stops when the last result reaches the caller. GPU Utilizer uses `QueueManager.submit_batch` and `watch_results`. Celery uses `group().apply_async()` with `join_native`, a solo worker and prefetch multiplier 1. Both use a private Redis 8.12.2 on loopback. Engines run in table order, rotating modes within each engine. This excludes HTTP, gRPC and process startup. A different broker, transport, workload or worker count can change the ranking.
+
+[Raw times, versions and hashes](queue-comparison.json) come from the working tree based on `0.3.0b1`. All 1,792 results including warm-ups matched the image ID and top class of direct batch-one inference. The largest absolute probability difference was about 0.000779. This run used redis-py 8.2.1 from the project with Celery 5.6.0 and Kombu 5.6.1. The optional `kombu[redis]` dependency range excludes that client version. The measurement covers this tested combination only.
+
+After [setup](#setup), add Celery for this command only. Use `--cpu` for a functional check.
+
+```powershell
+uv run --no-sync --with celery==5.6.0 --with kombu==5.6.1 python -m scripts.queue_comparison --images 64 --batch-size 8 --gpu 0 --warmup 1 --repeats 3 --seed 42 --output queues.json
+```
+
+### Triton and Ray Serve
+
+We used one RTX 3070 with one server replica at a time. Each run used the same ResNet-18 weights and 64 JPEG files as the [queue comparison](#comparing-queues). SHA-256 digests match for the checkpoint and every file. Values are median images/s over three passes after a warm-up. Each run includes its own direct PyTorch control.
+
+| Server | Single image | Local control | Eight per request | Local control, eight |
+| --- | ---: | ---: | ---: | ---: |
+| [NVIDIA Triton 2.51.0](queue-triton.json) | 65.3 | 105.2 | 124.0 | 246.3 |
+| [Ray Serve 2.61.0](queue-ray.json) | 41.8 | 107.3 | 124.8 | 248.0 |
+
+The client reads and decodes each JPEG, sends FP16 tensors over a persistent loopback HTTP V2 connection and computes the top class from the returned logits. It waits for one response before sending the next request. The Redis tests submit the entire set of IDs and let the workers prepare inputs. This changes both concurrency and transfer volume. Use these HTTP numbers to estimate the service overhead of a single client. The tests leave server-side dynamic batching and peak throughput under load unmeasured.
+
+Both servers returned the expected IDs and top classes. The maximum absolute probability differences from direct PyTorch were 0.00441 for Triton and 0.00078 for Ray. [Triton statistics](queue-triton-stats.json) show 288 successful executions for 512 images including warm-ups.
+
+**Reproduction.** Start with [setup](#setup). Run the servers separately and allow each to stop before starting the next. Ray uses the PyTorch checkpoint directly. Install `ray[serve]==2.61.0` into the server environment. The launcher starts a local Ray cluster with one replica and shuts it down after the specified duration.
+
+```powershell
+python -m scripts.queue_serve ray --port 19862 --duration 300
+```
+
+Once ready, run the client in a second terminal.
+
+```powershell
+python -m scripts.queue_comparison --endpoints-only --ray-url http://127.0.0.1:19862 --output ray.json
+```
+
+Triton requires an exported model repository. Use `onnx==1.24.0` for export. The measured server ran in Linux on Docker Desktop with the Python backend from `nvidia-pytriton==0.7.0`, `onnxruntime-gpu==1.32.0`, CUDA 13.2 and cuDNN 9.29. The generated backend requires the CUDA provider and disables CPU fallback. The example assumes `tritonserver` can access the repository on the same host. For a container, mount the exported directory, use the container path and publish its HTTP port only on loopback.
+
+```powershell
+python -m scripts.queue_serve triton --repository .bench-cache/resnet-repo
+tritonserver --model-repository="$PWD/.bench-cache/resnet-repo" --disable-auto-complete-config --http-address=127.0.0.1 --http-port=19863 --allow-grpc=false --allow-metrics=false
+```
+
+Once ready, run the client in a second terminal.
+
+```powershell
+python -m scripts.queue_comparison --endpoints-only --triton-url http://127.0.0.1:19863 --output triton.json
+```
+
+### More weights than VRAM
+
+We ran a [weight eviction test](../scripts/vram_pressure.py) on an 8 GiB RTX 3070. Each of 12 cache entries runs a distinct pair of blocks from **one T5-XXL encoder checkpoint**. The loader reads FP8 tensors and expands them to FP32 on the GPU. The 217 distinct tensors occupy **17.25 GiB** at execution precision, **2.16 times physical VRAM**, counting shared position bias once. Each engine has a 3,072 MiB weight cache (two entries) and a 4,096 MiB PyTorch allocator limit.
+
+The [replay and raw results](vram-pressure.json) contain three runs. Each starts with entry zero warm and releases ten waves of eight jobs. Two frequently used entries compete with two rotating entries in each wave. All paths use the same loader and seeded hidden states of 32 tokens each. Latency starts when the wave is released and ends when the client receives each result. The table shows medians across the three runs, including the median of each run's p95.
+
+| Execution | Jobs/s | p50, ms | p95, ms | Loads | Seconds per 1,000 jobs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PyTorch FIFO + LRU | 5.16 | 864 | 1563 | 59 | 193.9 |
+| PyTorch grouped by entry within each wave + LRU | 8.10 | 540 | 1033 | 38 | 123.5 |
+| GPU Utilizer + Redis, one worker | 8.35 | 643 | 1009 | 29 | 119.8 |
+
+GPU Utilizer delivered 8.25–8.42 jobs/s, with 3.1% higher median throughput than manual grouping. The two were tied to two decimal places in the second run. Manual grouping had lower median latency in every run. Three passes cannot establish a lasting cost advantage. GPU Utilizer reported no out-of-memory errors or worker restarts. We verified the first 16 output values, mean and RMS per seed against FIFO. The inputs are synthetic, and the 12 entries share a checkpoint. This isolates loading and eviction. Production savings with independent models, real arrivals and end-to-end inference remain unverified.
+
+The last column is `1000 / jobs_per_s`. Multiply it by a measured hourly machine price and divide by 3,600 for a rough cost per 1,000 jobs at continuous load. Service startup, idle capacity, remote storage and traffic would change that estimate.
+
+To reproduce, use the [Redis setup](#setup) and a local T5-XXL encoder file matching the report's SHA-256. The test used PyTorch 2.16.0+cu132, Transformers 5.27.1 and safetensors 0.8.0. Leave at least 5,120 MiB free on GPU 0. The script runs the queue first, then FIFO and grouped PyTorch, and makes no checkpoint downloads. Repeat three times with different output paths.
+
+```powershell
+python -m scripts.vram_pressure --weights .bench-cache/t5xxl_fp8_e4m3fn.safetensors --rounds 2 --output pressure.json
+```
+
 ### Half an hour with four models
 
 In a [30-minute run on an RTX 3070](load-soak.json), two processes completed all 19,832 jobs, 4,958 per model. Average throughput from initial submission to final result verification was **11.02 jobs/s** over 1,800.45 s. Process startup took another 1.16 s. Timing included the first weight load. There were no out-of-memory failures or crash restarts. The run recorded 8 model loads and 19,824 cache hits.
@@ -198,14 +315,14 @@ In the [recovery test](load-faults.json), each of the two handler failures trigg
 
 In a [short sustained-load check](load-stream.json), two workers accepted 2,560 jobs across three models in five seconds. Including queue drain time, the run took 5.64 s at 454.01 jobs/s. P95 was 779 ms. The pinned memory pool reused buffers on 311 of 322 requests. This short run checks the in-flight window limit and queue drain. Use the 30–60 minute scenarios above to assess longer-term stability.
 
-The [real file comparison](load-files.json) used a 3,237,314-byte JPEG and a 491,516-byte stereo PCM16 WAV at 22,050 Hz. Their SHA-256 digests are in the report. Each of the three handlers received eight jobs. Output shapes matched and the maximum absolute RMS difference was 0.0000434.
+The [original real file comparison](load-files.json) used a 3,237,314-byte JPEG and a 491,516-byte stereo PCM16 WAV at 22,050 Hz. Their SHA-256 digests are in the report. Each of the three handlers received eight jobs. Output shapes matched and the maximum absolute RMS difference was 0.0000434.
 
 | Mode | Time for 24 jobs | Jobs/s |
 |---|---:|---:|
 | One process through the queue, batches of 8 | 1.545 s | 15.54 |
 | Sequential PyTorch, 1 input per call | 1.478 s | 16.24 |
 
-The worker spent 1.434 s on preparation including artifact reads and decoding, 0.0024 s on transfers and 0.034 s on the handler in the CUDA stream. With these files, start by optimizing reads and decoding. The built-in Whisper encoder computes features without generating text in this scenario. Triton tests cover the binary protocol through `httpx.MockTransport`. These measurements do not include a separate Triton server.
+The worker spent 1.434 s on preparation including artifact reads and decoding, 0.0024 s on transfers and 0.034 s on the handler in the CUDA stream. The [follow-up on the same files](#parallel-input-preparation) measures parallel reads and decoding. The built-in Whisper encoder computes features without generating text in this scenario. The JPEG and WAV test used `httpx.MockTransport` for Triton protocol checks. The [live Triton run](#triton-and-ray-serve) used ResNet-18 only.
 
 Use the following PowerShell commands for the short run and verification.
 

@@ -1,0 +1,486 @@
+{
+  "kind": "synthetic control plane, no GPU execution",
+  "python": "3.11.14",
+  "system": "Windows",
+  "replay": {
+    "source": "docs/queue-comparison.json",
+    "engine": "pytorch",
+    "mode": "single",
+    "device": "NVIDIA GeForce RTX 3070",
+    "model": "ResNet18",
+    "precision": "float16",
+    "samples": 192,
+    "service_ms": 7.108937356044018
+  },
+  "results": [
+    {
+      "agents": 1,
+      "gpus_per_agent": 1,
+      "devices": 1,
+      "redis": "8.12.2",
+      "registration": {
+        "commands_processed": 25,
+        "net_input_bytes": 6421,
+        "net_output_bytes": 8
+      },
+      "inventory_bytes": 603,
+      "fresh_read": {
+        "ms": 1.0106,
+        "commands_processed": 3,
+        "net_input_bytes": 208,
+        "net_output_bytes": 702
+      },
+      "unchanged_read": {
+        "ms": 0.4918,
+        "commands_processed": 1,
+        "net_input_bytes": 46,
+        "net_output_bytes": 26
+      },
+      "fresh_select": {
+        "samples": 100,
+        "decisions_per_s": 49164.21,
+        "p50_us": 19.0,
+        "p95_us": 24.9,
+        "p99_us": 45.2
+      },
+      "cached_select": {
+        "samples": 1000,
+        "decisions_per_s": 495687.52,
+        "p50_us": 1.9,
+        "p95_us": 2.2,
+        "p99_us": 2.6
+      },
+      "select_and_claim": {
+        "samples": 100,
+        "decisions_per_s": 1685.54,
+        "p50_us": 567.4,
+        "p95_us": 783.7,
+        "p99_us": 880.0,
+        "commands_processed": 2800,
+        "net_input_bytes": 59100,
+        "net_output_bytes": 21641,
+        "redis_commands_per_job": 28.0,
+        "queue_calls_per_job": 1.0,
+        "python_cpu_s": 0.046875,
+        "conflicts": 0,
+        "stale_fraction": 0
+      },
+      "python_cpu_s": 0.09375,
+      "python_process_peak_bytes": 67690496,
+      "redis_cpu_s": 0.062,
+      "redis_allocated_bytes": 1056268,
+      "redis_rss_bytes": 1822698,
+      "faults": {
+        "contested_jobs": 16,
+        "conflicts": 16,
+        "stale_attempts": 16,
+        "stale_rejected": 16,
+        "lost_lease_rejected": true,
+        "release_to_claim_ms": null,
+        "survivors": 0
+      }
+    },
+    {
+      "agents": 2,
+      "gpus_per_agent": 1,
+      "devices": 2,
+      "redis": "8.12.2",
+      "registration": {
+        "commands_processed": 50,
+        "net_input_bytes": 12842,
+        "net_output_bytes": 16
+      },
+      "inventory_bytes": 1205,
+      "fresh_read": {
+        "ms": 0.8825,
+        "commands_processed": 3,
+        "net_input_bytes": 265,
+        "net_output_bytes": 1372
+      },
+      "unchanged_read": {
+        "ms": 0.2093,
+        "commands_processed": 1,
+        "net_input_bytes": 46,
+        "net_output_bytes": 28
+      },
+      "fresh_select": {
+        "samples": 100,
+        "decisions_per_s": 35683.7,
+        "p50_us": 27.3,
+        "p95_us": 33.5,
+        "p99_us": 38.6
+      },
+      "cached_select": {
+        "samples": 1000,
+        "decisions_per_s": 491376.35,
+        "p50_us": 1.8,
+        "p95_us": 1.9,
+        "p99_us": 2.0
+      },
+      "select_and_claim": {
+        "samples": 100,
+        "decisions_per_s": 1645.26,
+        "p50_us": 596.3,
+        "p95_us": 862.0,
+        "p99_us": 955.1,
+        "commands_processed": 2800,
+        "net_input_bytes": 59100,
+        "net_output_bytes": 21647,
+        "redis_commands_per_job": 28.0,
+        "queue_calls_per_job": 1.0,
+        "python_cpu_s": 0.046875,
+        "conflicts": 0,
+        "stale_fraction": 0
+      },
+      "python_cpu_s": 0.078125,
+      "python_process_peak_bytes": 67854336,
+      "redis_cpu_s": 0.062,
+      "redis_allocated_bytes": 1064875,
+      "redis_rss_bytes": 1739980,
+      "faults": {
+        "contested_jobs": 16,
+        "conflicts": 16,
+        "stale_attempts": 16,
+        "stale_rejected": 16,
+        "lost_lease_rejected": true,
+        "release_to_claim_ms": 2.05,
+        "survivors": 1
+      }
+    },
+    {
+      "agents": 8,
+      "gpus_per_agent": 4,
+      "devices": 32,
+      "redis": "8.12.2",
+      "registration": {
+        "commands_processed": 344,
+        "net_input_bytes": 82392,
+        "net_output_bytes": 64
+      },
+      "inventory_bytes": 19265,
+      "fresh_read": {
+        "ms": 1.3229,
+        "commands_processed": 3,
+        "net_input_bytes": 607,
+        "net_output_bytes": 19844
+      },
+      "unchanged_read": {
+        "ms": 0.2578,
+        "commands_processed": 1,
+        "net_input_bytes": 46,
+        "net_output_bytes": 36
+      },
+      "fresh_select": {
+        "samples": 100,
+        "decisions_per_s": 4255.72,
+        "p50_us": 231.3,
+        "p95_us": 251.1,
+        "p99_us": 293.2
+      },
+      "cached_select": {
+        "samples": 1000,
+        "decisions_per_s": 535934.4,
+        "p50_us": 1.9,
+        "p95_us": 1.9,
+        "p99_us": 2.0
+      },
+      "select_and_claim": {
+        "samples": 100,
+        "decisions_per_s": 1500.85,
+        "p50_us": 657.6,
+        "p95_us": 827.8,
+        "p99_us": 996.4,
+        "commands_processed": 2800,
+        "net_input_bytes": 59100,
+        "net_output_bytes": 21627,
+        "redis_commands_per_job": 28.0,
+        "queue_calls_per_job": 1.0,
+        "python_cpu_s": 0.03125,
+        "conflicts": 0,
+        "stale_fraction": 0
+      },
+      "python_cpu_s": 0.125,
+      "python_process_peak_bytes": 68300800,
+      "redis_cpu_s": 0.078,
+      "redis_allocated_bytes": 1125870,
+      "redis_rss_bytes": 1848961,
+      "faults": {
+        "contested_jobs": 16,
+        "conflicts": 16,
+        "stale_attempts": 16,
+        "stale_rejected": 16,
+        "lost_lease_rejected": true,
+        "release_to_claim_ms": 2.485,
+        "survivors": 7
+      }
+    },
+    {
+      "agents": 32,
+      "gpus_per_agent": 8,
+      "devices": 256,
+      "redis": "8.12.2",
+      "registration": {
+        "commands_processed": 2144,
+        "net_input_bytes": 494944,
+        "net_output_bytes": 256
+      },
+      "inventory_bytes": 154081,
+      "fresh_read": {
+        "ms": 3.8578,
+        "commands_processed": 3,
+        "net_input_bytes": 1976,
+        "net_output_bytes": 156275
+      },
+      "unchanged_read": {
+        "ms": 0.4546,
+        "commands_processed": 1,
+        "net_input_bytes": 46,
+        "net_output_bytes": 43
+      },
+      "fresh_select": {
+        "samples": 100,
+        "decisions_per_s": 518.31,
+        "p50_us": 1818.9,
+        "p95_us": 2600.1,
+        "p99_us": 2999.7
+      },
+      "cached_select": {
+        "samples": 1000,
+        "decisions_per_s": 514059.53,
+        "p50_us": 1.9,
+        "p95_us": 2.5,
+        "p99_us": 2.8
+      },
+      "select_and_claim": {
+        "samples": 100,
+        "decisions_per_s": 1416.42,
+        "p50_us": 690.3,
+        "p95_us": 991.0,
+        "p99_us": 1073.1,
+        "commands_processed": 2800,
+        "net_input_bytes": 59100,
+        "net_output_bytes": 21637,
+        "redis_commands_per_job": 28.0,
+        "queue_calls_per_job": 1.0,
+        "python_cpu_s": 0.046875,
+        "conflicts": 0,
+        "stale_fraction": 0
+      },
+      "python_cpu_s": 0.375,
+      "python_process_peak_bytes": 70352896,
+      "redis_cpu_s": 0.141,
+      "redis_allocated_bytes": 1385688,
+      "redis_rss_bytes": 2234912,
+      "faults": {
+        "contested_jobs": 16,
+        "conflicts": 16,
+        "stale_attempts": 16,
+        "stale_rejected": 16,
+        "lost_lease_rejected": true,
+        "release_to_claim_ms": 6.016,
+        "survivors": 31
+      }
+    },
+    {
+      "agents": 128,
+      "gpus_per_agent": 4,
+      "devices": 512,
+      "redis": "8.12.2",
+      "registration": {
+        "commands_processed": 5504,
+        "net_input_bytes": 1318048,
+        "net_output_bytes": 1024
+      },
+      "inventory_bytes": 308113,
+      "fresh_read": {
+        "ms": 7.321,
+        "commands_processed": 3,
+        "net_input_bytes": 7449,
+        "net_output_bytes": 316753
+      },
+      "unchanged_read": {
+        "ms": 0.3182,
+        "commands_processed": 1,
+        "net_input_bytes": 46,
+        "net_output_bytes": 56
+      },
+      "fresh_select": {
+        "samples": 100,
+        "decisions_per_s": 183.41,
+        "p50_us": 5061.2,
+        "p95_us": 6226.5,
+        "p99_us": 6630.8
+      },
+      "cached_select": {
+        "samples": 1000,
+        "decisions_per_s": 451630.39,
+        "p50_us": 1.9,
+        "p95_us": 2.9,
+        "p99_us": 3.5
+      },
+      "select_and_claim": {
+        "samples": 100,
+        "decisions_per_s": 1680.01,
+        "p50_us": 550.4,
+        "p95_us": 812.7,
+        "p99_us": 867.1,
+        "commands_processed": 2800,
+        "net_input_bytes": 59100,
+        "net_output_bytes": 21663,
+        "redis_commands_per_job": 28.0,
+        "queue_calls_per_job": 1.0,
+        "python_cpu_s": 0.0,
+        "conflicts": 0,
+        "stale_fraction": 0
+      },
+      "python_cpu_s": 0.75,
+      "python_process_peak_bytes": 73916416,
+      "redis_cpu_s": 0.234,
+      "redis_allocated_bytes": 1814463,
+      "redis_rss_bytes": 2600454,
+      "faults": {
+        "contested_jobs": 16,
+        "conflicts": 16,
+        "stale_attempts": 16,
+        "stale_rejected": 16,
+        "lost_lease_rejected": true,
+        "release_to_claim_ms": 7.824,
+        "survivors": 127
+      }
+    },
+    {
+      "agents": 512,
+      "gpus_per_agent": 1,
+      "devices": 512,
+      "redis": "8.12.2",
+      "registration": {
+        "commands_processed": 12800,
+        "net_input_bytes": 3287294,
+        "net_output_bytes": 4098
+      },
+      "inventory_bytes": 308096,
+      "fresh_read": {
+        "ms": 16.9917,
+        "commands_processed": 6,
+        "net_input_bytes": 29385,
+        "net_output_bytes": 341983
+      },
+      "unchanged_read": {
+        "ms": 0.4307,
+        "commands_processed": 1,
+        "net_input_bytes": 46,
+        "net_output_bytes": 72
+      },
+      "fresh_select": {
+        "samples": 100,
+        "decisions_per_s": 186.67,
+        "p50_us": 5166.1,
+        "p95_us": 6146.8,
+        "p99_us": 6484.0
+      },
+      "cached_select": {
+        "samples": 1000,
+        "decisions_per_s": 385757.82,
+        "p50_us": 2.7,
+        "p95_us": 3.0,
+        "p99_us": 3.1
+      },
+      "select_and_claim": {
+        "samples": 100,
+        "decisions_per_s": 1400.72,
+        "p50_us": 700.6,
+        "p95_us": 931.8,
+        "p99_us": 1082.2,
+        "commands_processed": 2800,
+        "net_input_bytes": 59100,
+        "net_output_bytes": 21678,
+        "redis_commands_per_job": 28.0,
+        "queue_calls_per_job": 1.0,
+        "python_cpu_s": 0.046875,
+        "conflicts": 0,
+        "stale_fraction": 0
+      },
+      "python_cpu_s": 1.1875,
+      "python_process_peak_bytes": 75202560,
+      "redis_cpu_s": 0.406,
+      "redis_allocated_bytes": 2109594,
+      "redis_rss_bytes": 2894262,
+      "faults": {
+        "contested_jobs": 16,
+        "conflicts": 16,
+        "stale_attempts": 16,
+        "stale_rejected": 16,
+        "lost_lease_rejected": true,
+        "release_to_claim_ms": 6.76,
+        "survivors": 511
+      }
+    },
+    {
+      "agents": 1000,
+      "gpus_per_agent": 8,
+      "devices": 8000,
+      "redis": "8.12.2",
+      "registration": {
+        "commands_processed": 67000,
+        "net_input_bytes": 15464576,
+        "net_output_bytes": 8000
+      },
+      "inventory_bytes": 4813789,
+      "fresh_read": {
+        "ms": 134.872,
+        "commands_processed": 10,
+        "net_input_bytes": 57265,
+        "net_output_bytes": 4880912
+      },
+      "unchanged_read": {
+        "ms": 1.0926,
+        "commands_processed": 1,
+        "net_input_bytes": 46,
+        "net_output_bytes": 78
+      },
+      "fresh_select": {
+        "samples": 100,
+        "decisions_per_s": 10.49,
+        "p50_us": 83722.3,
+        "p95_us": 141557.0,
+        "p99_us": 167058.8
+      },
+      "cached_select": {
+        "samples": 1000,
+        "decisions_per_s": 399712.21,
+        "p50_us": 2.4,
+        "p95_us": 2.8,
+        "p99_us": 3.2
+      },
+      "select_and_claim": {
+        "samples": 100,
+        "decisions_per_s": 1461.89,
+        "p50_us": 680.8,
+        "p95_us": 914.4,
+        "p99_us": 1015.9,
+        "commands_processed": 2800,
+        "net_input_bytes": 59100,
+        "net_output_bytes": 21679,
+        "redis_commands_per_job": 28.0,
+        "queue_calls_per_job": 1.0,
+        "python_cpu_s": 0.078125,
+        "conflicts": 0,
+        "stale_fraction": 0
+      },
+      "python_cpu_s": 12.15625,
+      "python_process_peak_bytes": 120971264,
+      "redis_cpu_s": 1.061,
+      "redis_allocated_bytes": 12586556,
+      "redis_rss_bytes": 13387410,
+      "faults": {
+        "contested_jobs": 16,
+        "conflicts": 16,
+        "stale_attempts": 16,
+        "stale_rejected": 16,
+        "lost_lease_rejected": true,
+        "release_to_claim_ms": 147.06,
+        "survivors": 999
+      }
+    }
+  ]
+}

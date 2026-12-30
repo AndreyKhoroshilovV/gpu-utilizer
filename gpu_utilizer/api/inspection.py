@@ -29,6 +29,7 @@ def runtime(cfg: Settings, pool: WorkerPool | None) -> dict:
         "max_workers": pool.max_workers if pool else None,
         "workers": len(pool.workers) if pool else 0,
         "vram_reserve_mb": cfg.vram_reserve_mb,
+        "vram_stall_timeout": cfg.vram_stall_timeout,
         "scheduling_policy": cfg.scheduling_policy,
     }
 

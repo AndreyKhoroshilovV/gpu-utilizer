@@ -72,13 +72,76 @@ def test_learning_requires_completed_batches_and_separates_inputs():
     assert p.predict(0, t, 7).peak_mb is None
     assert p.predict(1, t, 2).execution_ms is None
     for change in (
-        {"user_id": "tenant"},
+        {"handler": "other"},
+        {"model": "B"},
         {"version": "v2"},
+        {"framework": "torch"},
+        {"task_type": "training"},
+        {"batch_key": "wide"},
+        {"data_format": "numpy"},
+        {"tags": {"shape": "1x128"}},
+        {"tags": {"dtype": "int8"}},
         {"tags": {"precision": "fp16"}},
         {"batch_size": 8},
     ):
-        assert p.predict(0, t.model_copy(update=change), 2).execution_ms is None
+        estimate = p.predict(0, t.model_copy(update=change), 2)
+        assert estimate.execution_ms is None and estimate.peak_mb is None
     assert p.snapshot()["trained_profiles"] == 1
+
+
+@pytest.mark.parametrize("owners", [1, 16, 256, 257, 300])
+def test_owner_cardinality_does_not_evict_a_shared_workload(owners):
+    """Interleave owners across the LRU boundary while keeping execution fixed."""
+    p = ResourcePredictor()
+    requests = [task(user_id=f"user-{i}") for i in range(owners)]
+    sample = result(1, 10, 128)
+    for i in range(1200):
+        request = requests[i % owners]
+        p.predict(0, request, 1)
+        p.observe(0, request, 1, sample)
+    stats = p.snapshot()
+    assert stats["profiles"] == stats["trained_profiles"] == 1
+    assert stats["observations"] == 1200 and stats["time_predictions"] == 1196
+    assert stats["examples"][0]["samples"] == 64
+    unseen = task(user_id="new-user", team_id="new-team", project_id="new-project")
+    forecast = p.predict(0, unseen, 1)
+    assert forecast.execution_ms == pytest.approx(10)
+    assert forecast.peak_mb == 128 and forecast.auto_peak_mb == 160
+
+
+def test_persistence_excludes_owners_and_rejects_owner_scoped_rows():
+    p = ResourcePredictor()
+    owner = ["private-team", "private-project", "private-user"]
+    request = task(team_id=owner[0], project_id=owner[1], user_id=owner[2])
+    for _ in range(4):
+        p.observe(0, request, 1, result(1, 10, 128))
+    raw = p.dump(0)
+    assert all(value not in raw for value in owner)
+    (row,) = json.loads(raw)
+    dimensions, _ = row
+    old = [dimensions + owner, [[1, 555, 999, 0]] * 4]
+    restored = ResourcePredictor()
+    assert restored.restore(0, json.dumps([old])) == 0
+    assert restored.restore(0, json.dumps([old, row, old])) == 1
+    assert restored.predict(0, task(), 1).execution_ms == pytest.approx(10)
+    assert restored.predict(0, task(), 1).peak_mb == 128
+    assert restored.dump(0) == raw
+
+
+def test_distinct_workloads_remain_bounded_and_keep_recent_measurements():
+    p = ResourcePredictor()
+    requests = [task(tags={"shape": str(i)}) for i in range(257)]
+    sample = result(1, 10, 128)
+    for request in requests[:256]:
+        p.observe(0, request, 1, sample)
+    p.observe(0, requests[0], 1, sample)
+    p.observe(0, requests[-1], 1, sample)
+    assert p.snapshot()["profiles"] == 256
+    fresh = ResourcePredictor()
+    assert fresh.restore(1, p.dump(0)) == 256
+    assert fresh.predict(1, requests[0], 1).peak_mb == 128
+    assert fresh.predict(1, requests[1], 1).peak_mb is None
+    assert fresh.predict(1, requests[-1], 1).peak_mb == 128
 
 
 def test_redis_profile_roundtrip_is_bounded_and_tolerates_invalid_rows():
@@ -139,7 +202,10 @@ def test_cost_needs_all_prices_and_respects_affinity(pool):
         return plan
 
     assert pick({0: 1}).gpu_id == 0 and not pick({0: 1}).cost_ranked
-    assert pick({0: 1, 1: 0.6}).gpu_id == 0
+    # Loading the model costs 100 ms on either cold worker. At these prices
+    # the second GPU is cheaper despite its slower forward pass.
+    assert pick({0: 1, 1: 0.6}).gpu_id == 1
+    assert pick({0: 1, 1: 0.99}).gpu_id == 0
     assert pick({0: 1, 1: 0}).gpu_id == 1
     assert pick({0: 1, 1: 0.3}).cost_ranked
     pool.workers["w0"]._models = [
@@ -341,6 +407,122 @@ def test_launch_and_cold_load_never_seed_a_throughput_window(pool):
     assert tuner._start is None and tuner.last is None
 
 
+@pytest.mark.parametrize("restore", [False, True])
+def test_recurring_swaps_measure_real_service_before_pricing_a_replica(
+    pool, monkeypatch, restore
+):
+    scheduler = GPUScheduler(QueueManager(), worker_pool=pool)
+    scheduler._pending = 100
+    tuner = scheduler._tuning[0]
+    clock = 0.0
+    monkeypatch.setattr("gpu_utilizer.core.scheduler.time.perf_counter", lambda: clock)
+    r = result(4, 25)
+    r.worker_id = "w0"
+    if restore:
+        r.model_restore_time = r.model_load_time
+    for i in range(9):
+        t = task(version=str(i % 2))
+        tuner.loading("w0", scheduler._model(t))
+        clock += 0.125
+        scheduler._observe(0, t, 4, r)
+        if i < 2:
+            assert tuner._start is None
+
+    snapshot = scheduler.tuning_snapshot(0, 4096)
+    assert snapshot["switching_batches"] == 6
+    assert snapshot["switch_fraction"] == pytest.approx(0.8)
+    assert snapshot["latency_ms"] == 125
+    assert snapshot["throughput"] == 32
+    assert snapshot["target_workers"] == 2
+    assert scheduler._next_scale_check == 0
+    worker = pool.workers["w0"]
+    pool.startup_seconds[0] = 2
+    assert not scheduler._worth_launching(0, worker, t, [t] * 16, 16, 0)
+    assert scheduler.tuning_snapshot(0, 4096)["reason"] == "cold_start"
+    assert scheduler._worth_launching(0, worker, t, [t] * 16, 128, 0)
+    probe = scheduler.tuning_snapshot(0, 4096)["probe"]
+    assert probe["backlog_ms"] == 4000
+    assert probe["warmup_ms"] == (0 if restore else 100)
+
+
+def test_switch_history_is_per_child_and_expires_on_hits_and_idle():
+    tuner = DeviceTuner()
+    members = {"one": 1.0, "two": 2.0}
+    a, b = ("model", "v1", "fp16"), ("model", "v1", "fp32")
+    assert not tuner.ready(members, "one", a)
+    assert not tuner.ready(members, "two", b)
+    assert not tuner.ready(members, "one", a)
+    assert not tuner.ready(members, "one", b)
+    assert not tuner.ready(members, "one", a)
+    assert tuner.ready(members, "two", None)
+    tuner.loading("one", b)
+    assert tuner.ready(members, "two", None)
+    assert tuner.ready(members, "one", b)
+    for _ in range(16):
+        assert tuner.ready(members, "one", None)
+    tuner.loading("one", a)
+    assert not tuner.ready(members, "two", None)
+    assert not tuner.ready(members, "one", a)
+    assert not tuner.ready(members, "one", b)
+    assert tuner.ready(members, "one", a)
+    members["one"] = 3.0
+    assert not tuner.ready(members, "one", b)
+    assert not tuner.ready(members, "two", None)
+    assert not tuner.ready(members, "one", a)
+    tuner.idle()
+    assert not tuner.ready(members, "two", None)
+    assert not tuner.ready(members, "one", b)
+
+
+def test_switch_cost_does_not_leak_into_the_next_warm_window(pool, monkeypatch):
+    scheduler = GPUScheduler(QueueManager(), worker_pool=pool)
+    scheduler._pending = 100
+    clock = 0.0
+    monkeypatch.setattr("gpu_utilizer.core.scheduler.time.perf_counter", lambda: clock)
+    r = result(1, 25)
+    r.worker_id = "w0"
+    for i in range(9):
+        clock += 0.125
+        scheduler._observe(0, task(version=str(i % 2)), 1, r)
+    assert scheduler.tuning_snapshot(0, 4096)["switching_batches"] == 6
+
+    r.model_load_time = 0
+    r.execution_time = 0.05
+    for i in range(7):
+        clock += 0.05
+        scheduler._observe(0, task(version=str(i % 2)), 1, r)
+    report = scheduler.tuning_snapshot(0, 4096)
+    assert report["switching_batches"] == report["switch_fraction"] == 0
+    assert report["throughput"] == 20
+    assert report["latency_ms"] == 50
+
+
+@pytest.mark.parametrize("event", ["pressure", "resize", "warmup", "idle"])
+def test_switching_requires_new_evidence_after_interruptions(pool, event):
+    scheduler = GPUScheduler(QueueManager(), worker_pool=pool)
+    scheduler._pending = 100
+    tuner = scheduler._tuning[0]
+    r = result(1, 25)
+    r.worker_id = "w0"
+    for version in ("a", "b", "a"):
+        scheduler._observe(0, task(version=version), 1, r)
+    assert tuner._start is not None
+    if event == "pressure":
+        tuner.oom(1, 0)
+    elif event == "resize":
+        tuner.resize(2)
+    else:
+        if event == "warmup":
+            scheduler._launch_mb[0] = 100
+        else:
+            scheduler._pending = 0
+        scheduler._observe(0, task(version="b"), 1, r)
+        scheduler._launch_mb.clear()
+        scheduler._pending = 100
+    scheduler._observe(0, task(version="b"), 1, r)
+    assert tuner._start is None
+
+
 def test_scale_down_to_zero_invalidates_prior_trials():
     """Reset measurements when all workers have been removed."""
     tuner = DeviceTuner()
@@ -394,3 +576,25 @@ async def test_bootstrap_missing_device_with_no_active_workers_or_samples(
     scale.assert_awaited_once_with(10, eligible_gpus=[1])
     assert scheduler._tuning[0].target == 1
     assert scheduler._tuning[1].target == 1
+
+
+def test_budget_estimate_includes_cold_load_once_after_restart(pool):
+    pool.set_draining(1)
+    t = task(model_memory_mb=100)
+    predictor = ResourcePredictor()
+    for _ in range(4):
+        predictor.observe(0, t, 1, result(1, 10))
+    restored = ResourcePredictor()
+    assert restored.restore(0, predictor.dump(0)) == 1
+    cluster = GPUScheduler(QueueManager(), worker_pool=pool).cluster
+
+    def seconds():
+        plan = choose_worker(pool, t, {}, 0, predictor=restored)
+        assert plan is not None
+        return cluster.context(plan)["estimated_batch_seconds"]
+
+    assert seconds() == pytest.approx(0.110)
+    pool.workers["w0"]._models = [
+        dict(name=t.model, version=t.version, on_cpu=False, pinned=False, memory_mb=100)
+    ]
+    assert seconds() == pytest.approx(0.010)

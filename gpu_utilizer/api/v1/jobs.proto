@@ -8,6 +8,7 @@ package gpu_utilizer.v1;
 service Jobs {
   rpc Health(Empty) returns (HealthReply);
   rpc Status(Empty) returns (Document);
+  rpc Cluster(ClusterRequest) returns (Document);
   rpc Agents(Empty) returns (Document);
   rpc Scaling(Empty) returns (Document);
   rpc Memory(Empty) returns (Document);
@@ -53,6 +54,7 @@ message KeyGrant {
 }
 message KeyId { string id = 1; }
 message HealthReply { string version = 1; double uptime = 2; }
+message ClusterRequest { string operation = 1; bytes payload_json = 2; }
 message Document { bytes json = 1; }
 message JobId { string job_id = 1; }
 message TaskId { string task_id = 1; }
@@ -115,6 +117,19 @@ message Task {
   optional string input_from = 42;
   optional string callback_url = 43;
   optional bool memory_auto = 44;
+  optional uint32 max_concurrent_batches = 45;
+  optional uint32 max_inflight_jobs = 46;
+  optional string tenant_id = 47;
+  optional string service_class = 48;
+  optional string scheduling = 49;
+  optional string preemption_policy = 50;
+  optional double target_p50_ms = 51;
+  optional double target_p95_ms = 52;
+  optional double target_p99_ms = 53;
+  optional double max_queue_ms = 54;
+  optional double minimum_throughput = 55;
+  optional double maximum_error_rate = 56;
+  optional double maximum_cost_per_job = 57;
 }
 
 message Submission {
@@ -152,4 +167,14 @@ message Result {
   optional double gpu_utilization = 20;
   optional double queue_time = 21;
   optional double context_switch_time = 22;
+  optional string attempt_id = 23;
+  optional string dispatch_id = 24;
+  optional double gpu_seconds = 25;
+  optional double cpu_seconds = 26;
+  optional double ram_mb = 27;
+  optional double cpu_prepare_seconds = 28;
+  optional double transfer_seconds = 29;
+  optional double energy_joules = 30;
+  optional double cpu_finalize_seconds = 31;
+  optional double model_restore_time = 32; // Included in model_load_time.
 }

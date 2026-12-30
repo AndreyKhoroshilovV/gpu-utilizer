@@ -143,15 +143,13 @@ def doctor(require_cuda: bool, as_json: bool, local: bool = False) -> None:
         )
         available, message = _cuda_probe()
         record("CUDA", available, message, require_cuda)
-        _report(checks, as_json)
-        return
+        return _report(checks, as_json)
     try:
         cfg = get_settings()
     except (ValidationError, SettingsError) as exc:
         # Settings suppress input values so credentials never appear in the report.
         record("Configuration", False, str(exc))
-        _report(checks, as_json)
-        return
+        return _report(checks, as_json)
     record("Python", True, platform.python_version())
     if cfg.allow_unauthenticated:
         record(

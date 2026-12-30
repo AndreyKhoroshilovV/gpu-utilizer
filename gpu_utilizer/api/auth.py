@@ -22,6 +22,7 @@ from .permissions import (
     InvalidCredential,
     Principal,
 )
+from .tenancy import identity_key
 
 if TYPE_CHECKING:
     from .server import GPUUtilizerServer
@@ -108,7 +109,14 @@ class AccessControl:
         else:
             source = identity.subject
         value = json.dumps(
-            [source, identity.subject, identity.method, sorted(identity.scopes)],
+            [
+                source,
+                identity.subject,
+                identity.method,
+                sorted(identity.scopes),
+                cfg.tenant_mode,
+                cfg.tenant_bindings.get(identity_key(identity)),
+            ],
             sort_keys=True,
         )
         return hmac.digest(session.encode(), value.encode(), "sha256").hex()

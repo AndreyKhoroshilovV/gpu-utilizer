@@ -178,11 +178,29 @@ class TimedQueue(QueueManager):
         )
 
     async def claim_tasks(
-        self, ids: list[str], worker_id: str, *, concurrency_limit: int | None = None
+        self,
+        ids: list[str],
+        worker_id: str,
+        *,
+        concurrency_limit: int | None = None,
+        max_concurrent_batches: int | None = None,
+        max_inflight_jobs: int | None = None,
+        fence: tuple[str, str, str, str] | None = None,
+        placement: dict | None = None,
+        expected_queue: str | None = None,
     ) -> list[tuple[str, GPUTask, Any]]:
         return await self._measure(
             "claim",
-            super().claim_tasks(ids, worker_id, concurrency_limit=concurrency_limit),
+            super().claim_tasks(
+                ids,
+                worker_id,
+                concurrency_limit=concurrency_limit,
+                max_concurrent_batches=max_concurrent_batches,
+                max_inflight_jobs=max_inflight_jobs,
+                fence=fence,
+                placement=placement,
+                expected_queue=expected_queue,
+            ),
         )
 
     async def complete_tasks(

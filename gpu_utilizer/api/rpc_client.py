@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, AsyncGenerator, Generator, Iterator, Sequence
+from collections import Counter
+from typing import Any, AsyncGenerator, Generator, Iterable, Iterator, Sequence
 from urllib.parse import urlsplit
 
 import grpc
@@ -13,6 +14,19 @@ from ..models.task import JobResult
 from . import wire
 from .v1 import jobs_pb2 as pb
 from .v1 import jobs_pb2_grpc as rpc
+
+
+def checked_results(
+    expected: Counter[str], rows: Iterable[JobResult]
+) -> list[JobResult]:
+    """Validate a whole page against the identities still outstanding."""
+    page = []
+    for row in rows:
+        if not expected[row.job_id]:
+            raise RuntimeError("Unexpected job ID in result page")
+        expected[row.job_id] -= 1
+        page.append(row)
+    return page
 
 
 class GrpcTransport:
@@ -30,7 +44,9 @@ class GrpcTransport:
         self.target = parsed.netloc
         self.tls = parsed.scheme == "grpcs"
         self.timeout = timeout
-        self.metadata = (("authorization", f"Bearer {api_key}"),) if api_key else ()
+        self.metadata: tuple[tuple[str, str], ...] = (
+            (("authorization", f"Bearer {api_key}"),) if api_key else ()
+        )
         self._channel: grpc.Channel | None = None
         self._aio_channel: grpc.aio.Channel | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -103,11 +119,13 @@ class GrpcTransport:
         self, ids: Sequence[str], timeout: float
     ) -> Generator[JobResult, None, None]:
         """Yield completed results and release the stream on early exit."""
+        expected = Counter(ids)
         call = self.sync.WatchResults(pb.JobIds(job_ids=ids), **self.options(timeout))
         try:
             for page in call:
-                for row in page.results:
-                    yield wire.unpack_result(row)
+                yield from checked_results(
+                    expected, map(wire.unpack_result, page.results)
+                )
         except grpc.RpcError as exc:
             if call.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
                 raise TimeoutError("Timed out waiting for job results") from exc
@@ -119,11 +137,14 @@ class GrpcTransport:
         self, ids: Sequence[str], timeout: float
     ) -> AsyncGenerator[JobResult, None]:
         """Stream completed results under the caller's deadline."""
+        expected = Counter(ids)
         call = self.aio.WatchResults(pb.JobIds(job_ids=ids), **self.options(timeout))
         try:
             async for page in call:
-                for row in page.results:
-                    yield wire.unpack_result(row)
+                for row in checked_results(
+                    expected, map(wire.unpack_result, page.results)
+                ):
+                    yield row
         except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
                 raise TimeoutError("Timed out waiting for job results") from exc

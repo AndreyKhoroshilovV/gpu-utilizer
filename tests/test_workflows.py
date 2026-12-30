@@ -8,6 +8,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import fakeredis
 import grpc
@@ -81,6 +82,34 @@ async def web_fixture(tmp_path, monkeypatch):
 def result(job, status=JobStatus.COMPLETED, **kw):
     """Create a terminal result for a workflow stage."""
     return JobResult(job_id=job, task_id="t", status=status, **kw)
+
+
+async def test_model_history_deduplicates_per_agent_and_expires(web, monkeypatch):
+    client, http, service = web
+    queue = service.queue_manager
+    key = queue.queue_prefix + ":telemetry:models"
+    now = int(time.time())
+    event = {"timestamp": now, "model": "scale", "action": "load"}
+    agents = [
+        {"agent_id": name, "metrics": {"model_events": [event]}, "gpus": []}
+        for name in ("left", "right")
+    ]
+    monkeypatch.setattr(
+        service.scheduler, "agent_snapshots", AsyncMock(return_value=agents)
+    )
+    # Keep one slot free. Sampling two distinct agents must displace the oldest row.
+    await queue.db.zadd(key, {str(i): i for i in range(2047)})
+    await service.operations.sample()
+    await service.operations.sample()
+    assert await queue.db.zcard(key) == 2048
+    assert await queue.db.zscore(key, "0") is None
+    assert 0 < await queue.db.ttl(key) <= 90000
+    for api in (client, http):
+        events = (await api.get_telemetry(1))["model_events"]
+        assert sorted(events, key=lambda e: e["agent_id"]) == [
+            dict(event, agent_id="left"),
+            dict(event, agent_id="right"),
+        ]
 
 
 async def test_background_shutdown_after_io_consumes_cancellation(

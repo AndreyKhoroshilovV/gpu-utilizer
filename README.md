@@ -1,11 +1,37 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![PyPI 0.3.0b1](https://img.shields.io/badge/PyPI-0.3.0b1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.3.0b1/)
-[![Windows tests — 608 passed, 1 skipped](https://img.shields.io/badge/tests-608_passed_%C2%B7_1_skipped-18794E?logo=pytest&logoColor=white)](#what-remains-untested)
-[![Line coverage 94.0%](https://img.shields.io/badge/coverage-94.0%25-16845E)](docs/ci.md#code-coverage)
+[![PyPI 0.4.0](https://img.shields.io/badge/PyPI-0.4.0-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.4.0/)
+[![Windows CUDA tests — 1903 passed, 4 skipped](https://img.shields.io/badge/Windows_CUDA-1903_passed_%C2%B7_4_skipped-18794E?logo=pytest&logoColor=white)](#what-remains-untested)
+[![Windows and Linux line coverage 100%](https://img.shields.io/badge/coverage_Windows_%2B_Linux-100%25-16845E)](docs/ci.md#code-coverage)
 [![Ruff and ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#development)
 [![MIT license](https://img.shields.io/badge/license-MIT-346AAF)](LICENSE)
+
+**GPU Utilizer** groups compatible jobs into batches and calls your Python function. Start in a Python 3.11+ project with uv. Leave `GPU_UTIL_URL` unset.
+
+```bash
+uv add gpu-utilizer
+```
+
+Save the example as `demo.py` and run `uv run python demo.py`.
+
+```python
+from gpu_utilizer import gpu
+
+
+@gpu(batch_size="auto")
+def inference(inputs):
+    return [sum(row) for row in inputs]
+
+
+jobs = inference.map([[1, 2], [3, 4], [5, 6]])
+print(jobs.get())  # [3, 7, 11]
+gpu.shutdown()
+```
+
+The queue runs in your process without Redis or credentials. This example sums inputs on the CPU so you can check result order. The [PyTorch example](examples/auto_batch.py) processes a batch in one model call on the selected device. Automatic batching starts with one input and grows under sustained load.
+
+**Redis is the primary server mode.** When several applications need the same queue or jobs must outlive the client, [start the server with Docker Compose](#quick-start). It brings up Redis, the API, the dashboard and the GPU agent together.
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Redis 7+](https://img.shields.io/badge/Redis-7%2B-B92929?logo=redis&logoColor=white)](#quick-start)
@@ -16,21 +42,21 @@
 [![CuPy](https://img.shields.io/badge/CuPy-2876A6)](gpu_utilizer/handlers/builtin.py)
 [![Docker](https://img.shields.io/badge/Docker-146CC2?logo=docker&logoColor=white)](#deployment)
 
-**GPU Utilizer** is a Python job queue for NVIDIA GPUs. **The Redis-backed server is the recommended way to run it.** Applications share a queue, workers reuse loaded models, and jobs can continue after the submitting application exits.
-
-Use [Docker Compose](#quick-start) to start the full service without installing Redis or setting up workers by hand.
-
 ![Queued photos, audio clips and image masks feeding one graphics card](docs/figures/gpu-queue.webp)
 
 [Русский](README.ru.md) · [Quick start](#quick-start) · [Dashboard](#local-api) · [Local API](#local-api) · [Architecture](#architecture) · [Handlers](#write-a-handler) · [PyTorch](#run-pytorch-inference) · [Access and SSO](docs/auth.md) · [Benchmarks](#benchmarks) · [Configuration](#configuration) · [Development](#development)
 
-[Install 0.3.0b1 with pip or uv](#published-beta-and-redis-server) · [Testing limits](#what-remains-untested) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Install 0.4.0 with pip or uv](#installation-and-redis-server) · [Testing limits](#what-remains-untested) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Why queue GPU work?
 
 Suppose three people upload photos to your app at once. Classifying one photo at a time can leave much of the GPU idle. Loading a separate copy of the model for each request can quickly fill GPU memory.
 
-Your app queues one job per photo and returns a job ID to each user. A background **worker** can run all three photos through the same model in a single **batch**. Each job gets its own result.
+Your app queues one job per photo and returns a job ID to each user. A background **worker** can pass compatible photos to the model together in a **batch**. Each job gets its own result.
+
+Different `user_id` values normally mean separate batches. To process all three photos together, the operator can set `batch_isolation="project"` on the [trusted classifier](examples/image_tasks.py) when the team and project match. See [batch isolation settings](docs/gpu-execution.md#sharing-a-batch).
+
+`@gpu(batch_size=16, concurrency=1)` runs one batch of up to 16 jobs locally and on the server. [Set batch and job limits independently](docs/local.md) with `max_concurrent_batches` and `max_inflight_jobs`.
 
 <a href="examples/image_tasks.py">
 <picture>
@@ -77,21 +103,21 @@ Stop the stack with `docker compose down` or `docker compose -f docker-compose.d
 
 If you only want to test a Python function, the [in-process queue](#experiment-in-one-python-process) needs no services. Its jobs disappear when Python exits.
 
-### Published beta and Redis server
+### Installation and Redis server
 
-To run the server outside Docker, install the [beta from PyPI](https://pypi.org/project/gpu-utilizer/0.3.0b1/) in a virtual environment with pip, or add it to an existing uv project.
+To run the server outside Docker, install the [package from PyPI](https://pypi.org/project/gpu-utilizer/0.4.0/) in a virtual environment with pip, or add it to an existing uv project.
 
 ```shell
-python -m pip install "gpu-utilizer==0.3.0b1"
+python -m pip install "gpu-utilizer==0.4.0"
 ```
 
 ```shell
-uv add "gpu-utilizer==0.3.0b1"
+uv add "gpu-utilizer==0.4.0"
 ```
 
 In a uv project, run CLI commands with `uv run`, for example `uv run gpu-util --version`.
 
-[GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.3.0b1) also provides the source archive, SHA-256 checksums and optional [native wheels](docs/native.md) for Windows x64 on CPython 3.11 and 3.14.
+[GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.4.0) also provides the source archive, SHA-256 checksums and optional [native wheels](docs/native.md) for Windows x64 on CPython 3.11 and 3.14.
 
 For the server, start with Python 3.11 or 3.12 and Redis 7+ with Lua support. The [starter project](#create-a-project-without-the-repository) runs on CPU. [GPU inference](#run-pytorch-inference) uses the same submission API.
 
@@ -112,7 +138,7 @@ print(group.get(timeout=30))  # [1, 4, 9, 16]
 
 A web application can return `job.job_id` immediately and [look up the result](#jobs-and-workflows) later.
 
-### Try the installed beta
+### Try the installed package
 
 For the demo you need Redis 7+ with Lua at `127.0.0.1:6379` or a configured `REDIS_URL`. The demo starts one worker to square numbers on CPU. Use the dashboard to inspect the queue, batches and results.
 
@@ -214,7 +240,7 @@ In Bash, run `ALLOW_UNAUTHENTICATED=true gpu-util demo`. Anyone who can reach th
 
 ### Experiment in one Python process
 
-With Python 3.11+ and [GPU Utilizer 0.3.0b1](#published-beta-and-redis-server) installed, leave `GPU_UTIL_URL` unset to try `@gpu` locally. From a source checkout, run the [example](examples/zero_config.py) with uv.
+With Python 3.11+ and [GPU Utilizer 0.4.0](#installation-and-redis-server) installed, leave `GPU_UTIL_URL` unset to try `@gpu` locally. From a source checkout, run the [example](examples/zero_config.py) with uv.
 
 ```shell
 uv run --locked gpu-util run examples.zero_config
@@ -366,7 +392,7 @@ with GPUUtilizer() as client:
     print(result.job_id, result.queue_time, result.result_data)
 ```
 
-The SDK submits up to 256 jobs per request. On partial acceptance, `SubmissionError.accepted` identifies the accepted jobs. Retry with the same idempotency key and payload. The server rejects a reused key with different content.
+The SDK submits up to 256 jobs per request. After a temporary connection failure it [retries the affected page](docs/operations.md) up to three times when every job has an explicit `idempotency_key`. On partial acceptance, `SubmissionError.accepted` identifies the accepted jobs. Retry with the same idempotency key and payload. The server rejects a reused key with different content.
 
 ### Pipelines, progress and cancellation
 
@@ -403,8 +429,8 @@ def double(ctx, values):
 ```
 
 - **Batch shape.** With `max_batch_size=1` the handler receives one value. A batched handler receives a list even for a single request. Return one output per input in order. Access individual contexts through `ctx.batch`. Both sync and async handlers work.
-- **Compatibility.** The [batch key](gpu_utilizer/core/admission.py) includes the handler, model, version, queue, priority, ownership and resource constraints. Use `batch_key` or the `shape`, `dtype` and `precision` tags to separate input formats. Set `allow_batching=False` to run a request separately. A job's `batch_size` describes the contents of that individual request.
-- **CPU and GPU overlap.** Optional `prepare(ctx, data)` and `finalize(ctx, output)` hooks run on the CPU for each item. Set `microbatch_size` below the full batch size to overlap preparation and finalization with computation. Load the model in the main handler.
+- **Compatibility.** The [batch key](gpu_utilizer/core/admission.py) includes the handler, model, version, queue, priority, team, project, user by default, and resource constraints. Use `batch_key` or the `shape`, `dtype` and `precision` tags to separate input formats. Set `allow_batching=False` to run a request separately. A job's `batch_size` describes the contents of that individual request.
+- **CPU and GPU overlap.** Optional `prepare(ctx, data)` and `finalize(ctx, output)` hooks run on the CPU for each item. Set `microbatch_size` below the full batch size to overlap preparation and finalization with computation. Use `prepare_workers=4` for independent reads and decoding, and `prefetch` to limit how many microbatches to prepare ahead. Load the model in the main handler.
 - **Binary data.** Return JSON-compatible values or `bytes`. The SDK uploads binary inputs and downloads binary results via `Job.get()`. Mount the same `ARTIFACT_ROOT` on the API and remote agents. `MAX_ARTIFACT_MB` limits HTTP and gRPC uploads to 512 MiB per artifact by default. Set `ARTIFACT_TTL` in seconds to clean up old files. Cleanup preserves files referenced by live jobs and results.
 
 The built-in `inference`, `training`, `processing`, `preprocessing` and `custom` handlers run synthetic CuPy workloads. Install them with `uv sync --locked --extra cuda`. For model inference, register a handler such as [vision.classify](examples/image_tasks.py).
@@ -445,7 +471,7 @@ For a CUDA example without external weights, try [spectrum analysis](examples/sp
 
 - `MODEL_WARMUP` calls loaders at startup and reports resident models to the scheduler. It skips inference. A loader can access the version, device and artifacts while `ctx.job_id` is `None`. Unknown loaders or declared sizes above a configured cache budget prevent startup.
 - Use `ctx.models.warmup`, `pin` and `evict` to manage entries. Models with a `.to()` method also support `offload` and `restore`. Specify the version when managing a particular entry.
-- Each worker sees its assigned GPU as `cuda:0`. `MODEL_CACHE_MB` limits declared model sizes per process. Zero disables the limit. Each worker keeps its own weights, so a larger pool can use more VRAM. Eviction considers size, recency, frequency and load time. Set `MODEL_CPU_CACHE_MB` above zero to allow automatic offload to host RAM.
+- Each worker sees its assigned GPU as `cuda:0`. `MODEL_CACHE_MB` limits declared model sizes per process. Zero disables the limit. Each worker owns its GPU tensors. [Immutable CPU weights](docs/gpu-execution.md#immutable-inference-weights) can be shared across the node. Eviction considers size, recency, frequency and load time. Set `MODEL_CPU_CACHE_MB` above zero to allow automatic offload to host RAM.
 - `memory_estimate` covers working memory per request in MiB. `model_memory_mb` covers weights on a cold load. The scheduler combines NVML readings, current reservations, measured peaks and `VRAM_RESERVE_MB`. Estimates cannot guarantee that an allocation will succeed. An out-of-memory (OOM) error in a batch temporarily lowers the batch limit for that GPU and workload.
 
 Check `telemetry_available` before trusting memory figures. Development mode can use a simulated budget when NVML is missing. The dashboard also shows CUDA core counts using the driver or the [GPU catalog](gpu_utilizer/config/gpu_catalog.py). See [GPU identification](docs/gpu-catalog.md) for the fallback rules.
@@ -517,12 +543,28 @@ The static server `API_KEY` grants client permissions. Administration requires a
 
 `await client.get_memory(task_id)` searches the latest 500 jobs. Open the [dashboard](http://127.0.0.1:8000/), [metrics](http://127.0.0.1:8000/metrics) or [API documentation](#local-api) in your browser. Calls such as `await client.set_auto_scaling(False)` and `await client.set_workers(3)` affect only the local pool. Configure separate agents directly when running with `--api-only`.
 
+## Scale beyond one machine
+
+To [distribute jobs across servers](docs/cluster.md), run `gpu-util serve --api-only` on the API host and `gpu-util agent` on each GPU server. Keep one Redis primary and a shared artifact directory. With `PLACEMENT_MODE=auto` each agent compares compatible peers as they appear.
+
+| Operator question | Where to look |
+| --- | --- |
+| Which GPU was selected and why? | [Placement decisions and SLOs](docs/cluster.md) · [Dashboard](docs/dashboard.md) |
+| How do I manage a cluster from Python? | [Typed commands over HTTP and gRPC](docs/cluster-api.md) · [Swagger UI](http://127.0.0.1:8000/docs) |
+| Can teams share GPUs without seeing each other's files? | [Identity bindings and artifact access](docs/tenancy.md) |
+| How much did each team use? | [Accounting and budgets](docs/accounting.md) · [Budget example](examples/cluster-budgets.json) |
+| Is the CPU limiting throughput? | [CPU preparation and tuning](docs/cpu-tuning.md) |
+| Can the service release idle capacity? | [Consolidation and optional providers](docs/providers.md) |
+| What has run on hardware? | [Verification and deployment limits](docs/ci.md) · [Redis scaling measurements](docs/scale.md) |
+
+Use `gpu-util cluster status` with an administrator credential. Try `gpu-util cluster consolidate --dry-run` to inspect a plan. Automatic infrastructure management is disabled by default.
+
 ## Deployment
 
 Prebuilt Linux x64 images are available from [GitHub Container Registry](https://github.com/AndreyKhoroshilovV/gpu-utilizer/pkgs/container/gpu-utilizer). Choose `api` for the API and dashboard, `cuda12` for CuPy, or `pytorch` for PyTorch.
 
 ```shell
-docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.3.0b1-api
+docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.4.0-api
 ```
 
 Configure `ADMIN_API_KEY` or [an identity provider](docs/auth.md) before starting the API. Use HTTPS and gRPC with TLS across the network. Restrict Redis access and run only trusted handlers.
@@ -568,6 +610,22 @@ Run `gpu-util --help` for commands including `submit`, `history`, `dead`, `retry
 
 These measurements come from one GeForce RTX 3070 with 8 GiB of VRAM. The short test starts with a full queue. The longer test uses a continuous stream of jobs and a different set of models.
 
+### What does batching buy you?
+
+[ResNet-18 on the same 64 JPEGs](docs/load.md#comparing-queues). Median images/s over three warm passes. Both queues used one worker with Redis on the same host.
+
+| Work sent by the caller | GPU Utilizer | Celery solo | Direct PyTorch |
+|---|---:|---:|---:|
+| 64 single images, batching off | 69.1 | 84.7 | 140.7 |
+| 8 prebuilt batches of 8 | 218.5 | 124.9 | 352.7 |
+| 64 single images, scheduler groups them into batches of 8 | 183.6 | — | — |
+
+In the [large JPEG and WAV test](docs/load.md#parallel-input-preparation), increasing CPU preparation from one thread to four raised throughput from **13.93 to 36.52 jobs/s** at the same batch size.
+
+The [weight eviction test](docs/load.md#more-weights-than-vram) used 17.25 GiB of T5-XXL blocks on an 8 GiB card. GPU Utilizer averaged fewer weight loads (29 vs 38) than manual grouping. Median throughput was close (8.35 vs 8.10 jobs/s), and manual grouping had lower median latency (540 vs 643 ms).
+
+[Triton and Ray Serve over HTTP](docs/load.md#triton-and-ray-serve) use the same JPEGs and ResNet-18 weights. Each server has its own PyTorch control because the HTTP client sends tensors one request at a time.
+
 ### How many workers?
 
 <a href="docs/benchmark-python311-admission.json">
@@ -600,14 +658,16 @@ Compare throughput, tail latency and peak memory on your own workload. The [benc
 
 ## What remains untested
 
-For 0.3.0b1, the [CUDA 13.2 and load tests](docs/ci.md#full-suite-with-cuda) ran on one 8 GiB RTX 3070.
+**[100% Python line coverage](docs/ci.md#code-coverage)** across Windows and Linux on December 30, 2026. Together the runs exercised all 18,101 measured lines in `gpu_utilizer`.
 
-- **Windows, Redis 8.12.2.** CPython 3.11.14 passed 608 of 609 tests with 94.0% [line coverage](docs/ci.md#code-coverage) of `gpu_utilizer`. For 0.2.0b1, a separate 413-test run on CPython 3.14.11 with mypyc and CinderX passed 412 tests, including the [benchmark tests](tests/test_latency_benchmark.py).
-- **Linux under Docker Desktop, Redis 7.0.15.** For 0.2.0b1, CPython 3.11.18 passed 411 of 413 tests. The non-Linux MPS startup check passed on Windows and was skipped in the container.
+| Test run | Passed | Skipped | Excluded |
+|---|---:|---:|---:|
+| [Windows, RTX 3070, CUDA 13.2 and load tests](docs/ci.md#full-suite-with-cuda) | 1,903 | 4 | 0 |
+| [Linux, CPU PyTorch and Redis in Docker](docs/ci.md#linux-cpu-check) | 1,877 | 16 | 14 GPU tests |
 
-The 0.3.0b1 CPU run in a clean Linux container passed 592 tests with 92.2% line coverage. The run skipped 6 tests and excluded 11 marked for a GPU. The Linux coverage measurement omits one unreadable subprocess file.
+Two Windows skips cover POSIX file locks and passed on Linux. After the Windows memory probe fix, 404 focused Windows tests passed. A Linux follow-up with Pillow and torchvision passed the image adapter check. [How the runs were combined](docs/ci.md#combining-windows-and-linux).
 
-All three GPU test environments skipped the [two-GPU test](tests/test_multi_gpu.py). Some passing tests use simulated devices or services.
+The [two-GPU](tests/test_multi_gpu.py) and [two-host](tests/test_cluster_hosts.py) checks need additional hardware. Some passing tests use simulated devices or services.
 
 | Area | Tested | Still untested |
 | --- | --- | --- |
@@ -615,11 +675,11 @@ All three GPU test environments skipped the [two-GPU test](tests/test_multi_gpu.
 | Multiple devices and hosts | API and a standalone agent on one machine | Scheduling across physical GPUs or hosts |
 | NVIDIA MIG and MPS | [Partition selection and leases](tests/test_devices.py) with simulated driver responses, [MPS client behavior](tests/test_mps.py) | Physical GPU partitions and multiple processes using a live MPS daemon on Linux |
 | Containers | Three Compose configurations and all four Docker builds. The `api` and `dev` images passed HTTP and gRPC checks. A test container with `--gpus all` ran PyTorch on CUDA 13.2 and all five CuPy handlers over gRPC on CUDA 12.9 | GPU execution in the release images `pytorch` and `cuda12` |
-| External servers | [LLM adapter](tests/test_api_llm.py) and [Triton client](tests/test_load_benchmark.py) with mock HTTP responses | Live language model and NVIDIA Triton servers |
+| External servers | [ResNet-18 on live Triton and Ray Serve](docs/load.md#triton-and-ray-serve), [LLM adapter](tests/test_api_llm.py) with mock responses | Live language model server, concurrent HTTP clients and server-side dynamic batching |
 | Authentication | Local [Keycloak 26.8.4](docs/auth.md#keycloak), Chrome login, group permissions, key issuance and revocation, OAuth over HTTP and gRPC. [JWT checks](tests/test_identity.py) | Other identity providers, an external HTTPS proxy and live Teleport Application Access |
 | Sustained load and failures | [30 minutes of traffic](docs/load-soak.json), a Redis restart and worker termination | A 24-hour run and Redis primary failover |
 
-For 0.2.0b1, [GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/runs/52313811326) passed the CPU tests on Ubuntu with Python 3.11, 3.12, 3.13 and 3.14. CPU line coverage on Python 3.11 was 91.3%. The [CI workflow](.github/workflows/ci.yml) also tested the installed wheel against Redis 7.
+[GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml) runs CPU tests on Ubuntu with Python 3.11–3.14. The [CI workflow](.github/workflows/ci.yml) measures line coverage on Python 3.11 and tests the installed wheel against Redis 7.
 
 ## Configuration
 
@@ -653,6 +713,9 @@ Set environment variables or use a `.env` file. Encode lists and dictionaries as
 | `MODEL_WARMUP` | `{}` | Model loader names mapped to versions to preload in every worker |
 | `MODEL_CACHE_MB` | `0` | Declared model size budget per process in MiB. Zero removes the cap |
 | `MODEL_CPU_CACHE_MB` | `0` | Host memory budget per process in MiB. Zero disables automatic offload |
+| `MODEL_SHARED_CACHE_MB` | `0` | Node budget in MiB for [immutable inference weights](docs/gpu-execution.md#immutable-inference-weights). Zero disables sharing |
+| `MODEL_SHARED_CACHE_DIR` | `~/.cache/gpu-utilizer/weights` | Private directory shared by trusted workers on one host |
+| `MODEL_STAGING_MB` | `16` | Total pinned MiB per process for two weight transfer buffers. Zero selects synchronous copies |
 | `MPS_MODE` | `inherit` | `auto` checks for a connection. `required` makes it mandatory at startup |
 | `MPS_PIPE_DIRECTORY`, `MPS_ACTIVE_THREAD_PERCENTAGE` | CUDA environment | MPS pipe directory and worker compute limit from 1 to 100 for `auto` and `required` |
 | `VRAM_RESERVE_MB` | `256` | Memory headroom per device in MiB |
@@ -669,7 +732,7 @@ Set environment variables or use a `.env` file. Encode lists and dictionaries as
 | `ENABLE_PREEMPTION` | `true` | Request that a resumable job yield |
 | `MAX_QUEUE_SIZE`, `MAX_SCHEDULED_SIZE` | `10000` each | Separate active and scheduled limits per priority |
 | `USER_LIMIT`, `TEAM_LIMIT`, `PROJECT_LIMIT` | Unset | Concurrent jobs per supplied ID |
-| `HANDLER_LIMITS` | `{}` | Concurrency limits by handler, e.g. `{"vision.classify":8}` |
+| `HANDLER_LIMITS` | `{}` | Active job limits by handler, e.g. `{"vision.classify":8}` |
 | `LEASE_TTL`, `REAP_INTERVAL` | `30` s, `10` s | Attempt lease duration and expired lease check interval |
 | `RETRY_BACKOFF` | `1` s | Initial retry delay, increasing to 60 seconds |
 | `SHUTDOWN_GRACE` | `30` s | Time to finish active work during shutdown |

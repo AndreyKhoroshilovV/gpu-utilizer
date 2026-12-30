@@ -170,12 +170,12 @@ class TuneScheduler(GPUScheduler):
                 )
         return delay
 
-    def _observe(self, gpu, task, n, result):
+    def _observe(self, gpu, task, n, result, parallel_workers=0, results=None):
         if self.warming:
             return
         tuner = self._tuning[gpu]
         previous = tuner.last
-        super()._observe(gpu, task, n, result)
+        super()._observe(gpu, task, n, result, parallel_workers, results)
         if tuner.last is not None and tuner.last is not previous:
             self.record(
                 "window",

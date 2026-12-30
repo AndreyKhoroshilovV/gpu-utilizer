@@ -2,7 +2,7 @@
 
 import time
 
-from gpu_utilizer import gpu_model, gpu_task
+from gpu_utilizer import gpu, gpu_model, gpu_task
 
 
 @gpu_model("future", memory_mb=16)
@@ -28,6 +28,25 @@ def batch(_ctx, inputs):
 def fast_batch(_ctx, inputs):
     """Return the batch without adding service latency."""
     return inputs
+
+
+@gpu_task(
+    "schedule.shared", max_batch_size=16, max_batch_wait_ms=0, batch_across_users=True
+)
+def shared_batch(ctx, inputs):
+    """Report each lane's own metadata and expose any output reordering."""
+    if "fail" in inputs:
+        raise ValueError(f"Bad private data: {inputs!r}")
+    return [
+        [item.task.user_id, value, len(inputs)]
+        for item, value in zip(ctx.batch, inputs, strict=True)
+    ]
+
+
+@gpu(name="schedule.serial", batch_size=16, concurrency=1, memory=32)
+def serial_batch(items):
+    """Return one value per input while keeping one dispatch active at a time."""
+    return [[len(items), value] for value in items]
 
 
 @gpu_task("schedule.oom", max_batch_size=4, max_batch_wait_ms=0)

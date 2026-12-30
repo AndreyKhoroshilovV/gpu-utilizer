@@ -133,7 +133,7 @@ def choose_device(
 
 
 class LocalTuner:
-    """Tune one handler on one device using consecutive saturated completions."""
+    """Tune one input profile on one device using saturated completions."""
 
     def __init__(
         self,
@@ -148,6 +148,9 @@ class LocalTuner:
         self.memory_mb = memory_mb
         self._max_batch = max_batch_size
         self._max_width = max_concurrency
+        self._batch_auto = batch_auto
+        self._width_auto = concurrency_auto
+        self._oom_until = 0.0
         self._batch = 1 if batch_auto else max_batch_size
         self._width = 1 if concurrency_auto else max_concurrency
         self._previous: tuple[int, int, float] | None = None
@@ -167,20 +170,31 @@ class LocalTuner:
     def limits(self, free_mb: int | None = None, *, active: int = 0) -> tuple[int, int]:
         """Return absolute limits given VRAM left *after* active reservations."""
         with self._lock:
+            if self._oom_until:
+                self._expire_oom(monotonic())
             capacity = self._capacity(free_mb)
             batch = max(1, min(self._batch, capacity))
             # One cold attempt can still make progress on an uncertain estimate.
             return batch, max(1, min(self._width, active + capacity // batch))
 
     def oom(self, batch_size: int) -> None:
-        """Do not probe the failed batch size again for this handler/device."""
+        """Halve the failed size and serialize this profile for one minute."""
         with self._lock:
-            self._max_batch = min(self._max_batch, max(1, batch_size // 2))
-            self._batch = min(self._batch, self._max_batch)
+            self._batch = min(self._batch, max(1, batch_size // 2))
             self._width = 1
-            self._retry_width = monotonic() + 30
+            self._oom_until = monotonic() + 60
             self._samples = 0
             self._previous = None
+
+    def _expire_oom(self, now: float) -> None:
+        if self._oom_until and now >= self._oom_until:
+            self._oom_until = 0.0
+            # Fixed limits resume immediately. Automatic settings probe upward
+            # from the reduced size only after fresh evidence of demand.
+            if not self._batch_auto:
+                self._batch = self._max_batch
+            if not self._width_auto:
+                self._width = self._max_width
 
     def observe(
         self,
@@ -197,10 +211,13 @@ class LocalTuner:
             return
         with self._lock:
             self.memory_mb = max(self.memory_mb, math.ceil(peak_mb / batch_size))
+            now = monotonic()
+            self._expire_oom(now)
+            if self._oom_until:
+                return
             if pending < 1 or batch_size != self._batch or active != self._width:
                 self._samples = 0
                 return
-            now = monotonic()
             if not self._samples:
                 self._start = now
                 self._busy = 0.0

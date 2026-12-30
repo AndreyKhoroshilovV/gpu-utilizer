@@ -126,6 +126,30 @@ section, .cards, dialog {
 section { padding: 20px 22px; min-width: 0; scroll-margin-top: 20px }
 .section-title { margin-bottom: 18px }
 #overview { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; scroll-margin-top: 95px }
+#cluster, #cluster-content { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px }
+#cluster { max-width: 1650px; scroll-margin-top: 92px; margin-inline: auto }
+#cluster > .tabs { width: fit-content; flex-wrap: wrap; gap: 4px; background: var(--surface); padding: 5px }
+#cluster .tabs button { padding: 7px 12px; font-size: .94rem }
+#cluster .tabs [aria-pressed=true] { color: var(--green); background: var(--tint) }
+#cluster .cards strong { font-size: clamp(1.25rem,1.8vw,1.92rem) }
+#cluster .cards article { min-width: 0; align-content: start; gap: 7px }
+.cluster-block .controls, .cluster-block input { min-width: 0; max-width: 100% }
+.cluster-block select { max-width: 100% }
+.cluster-block .metric { padding-block: 9px; border-top: 1px solid var(--rule) }
+.cluster-block .scroll { max-height: 48vh }
+.cluster-block .scroll:not(:first-child) { margin-top: 13px }
+.cluster-block .scroll + .metric { margin-top: 12px }
+.cluster-block th { position: sticky; top: 0; background: var(--raised); z-index: 1 }
+.cluster-block tr > :first-child { padding-left: 12px }
+.cluster-block .empty { border: 1px dashed var(--line); border-radius: 9px; padding: 25px 10px }
+.cluster-load { display: flex; align-items: center; gap: 10px; min-width: 132px }
+.cluster-load progress { width: 75px }
+.cluster-trend { display: flex; width: 165px; align-items: flex-end; gap: 2px; height: 38px; border-bottom: 1px solid var(--line) }
+.cluster-trend span { flex: 1; background: var(--green); border-radius: 2px 2px 0 0 }
+#cluster form input { flex: 1 }
+#content textarea { font: .9rem/1.5 Consolas, monospace; margin-bottom: 12px }
+#content .controls select { flex: 1; min-width: 120px }
+#content .scroll { margin-block: 10px }
 .cards { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); padding: 21px 0 }
 .cards article { display: grid; gap: 3px; padding: 0 clamp(15px,1.65vw,32px) }
 .cards article + article { border-left: 1px solid var(--line) }
@@ -392,6 +416,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; background:
     #diagnostics .tabs { overflow-x: auto }
 }
 @media (max-width: 610px) {
+    #cluster .tabs { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)) }
+    #cluster .tabs button { font-size: .86rem; padding: 7px 3px; white-space: normal }
+    #cluster .cards article:last-child { flex-wrap: wrap; gap: 5px }
+    .cluster-block .controls { justify-content: flex-start }
+    .cluster-block form { width: 100% }
     .sidebar { padding-inline: 12px }
     main { padding-inline: 12px }
     h1 { font-size: 1.52rem }

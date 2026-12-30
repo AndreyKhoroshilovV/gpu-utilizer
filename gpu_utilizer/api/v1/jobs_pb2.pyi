@@ -34,6 +34,14 @@ class HealthReply(_message.Message):
     uptime: float
     def __init__(self, version: _Optional[str] = ..., uptime: _Optional[float] = ...) -> None: ...
 
+class ClusterRequest(_message.Message):
+    __slots__ = ("operation", "payload_json")
+    OPERATION_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_JSON_FIELD_NUMBER: _ClassVar[int]
+    operation: str
+    payload_json: bytes
+    def __init__(self, operation: _Optional[str] = ..., payload_json: _Optional[bytes] = ...) -> None: ...
+
 class Document(_message.Message):
     __slots__ = ("json",)
     JSON_FIELD_NUMBER: _ClassVar[int]
@@ -121,7 +129,7 @@ class Chunk(_message.Message):
     def __init__(self, data: _Optional[bytes] = ...) -> None: ...
 
 class Task(_message.Message):
-    __slots__ = ("task_id", "task_type", "handler", "model", "version", "framework", "priority", "timeout", "max_retries", "deadline", "queue", "concurrency_limit", "idempotency_key", "group_id", "scheduled_at", "repeat_every", "depends_on", "memory_estimate", "model_memory_mb", "compute_capability", "cuda_version", "batch_size", "batch_key", "max_batch_size", "max_batch_wait_ms", "resumable", "requires_model_cache", "allow_batching", "resume_state_json", "progress", "input_url", "output_url", "data_format", "user_id", "team_id", "project_id", "tags", "created_at", "retry_strategy", "retry_backoff", "retry_max_delay", "input_from", "callback_url", "memory_auto")
+    __slots__ = ("task_id", "task_type", "handler", "model", "version", "framework", "priority", "timeout", "max_retries", "deadline", "queue", "concurrency_limit", "idempotency_key", "group_id", "scheduled_at", "repeat_every", "depends_on", "memory_estimate", "model_memory_mb", "compute_capability", "cuda_version", "batch_size", "batch_key", "max_batch_size", "max_batch_wait_ms", "resumable", "requires_model_cache", "allow_batching", "resume_state_json", "progress", "input_url", "output_url", "data_format", "user_id", "team_id", "project_id", "tags", "created_at", "retry_strategy", "retry_backoff", "retry_max_delay", "input_from", "callback_url", "memory_auto", "max_concurrent_batches", "max_inflight_jobs", "tenant_id", "service_class", "scheduling", "preemption_policy", "target_p50_ms", "target_p95_ms", "target_p99_ms", "max_queue_ms", "minimum_throughput", "maximum_error_rate", "maximum_cost_per_job")
     class TagsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -173,6 +181,19 @@ class Task(_message.Message):
     INPUT_FROM_FIELD_NUMBER: _ClassVar[int]
     CALLBACK_URL_FIELD_NUMBER: _ClassVar[int]
     MEMORY_AUTO_FIELD_NUMBER: _ClassVar[int]
+    MAX_CONCURRENT_BATCHES_FIELD_NUMBER: _ClassVar[int]
+    MAX_INFLIGHT_JOBS_FIELD_NUMBER: _ClassVar[int]
+    TENANT_ID_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_CLASS_FIELD_NUMBER: _ClassVar[int]
+    SCHEDULING_FIELD_NUMBER: _ClassVar[int]
+    PREEMPTION_POLICY_FIELD_NUMBER: _ClassVar[int]
+    TARGET_P50_MS_FIELD_NUMBER: _ClassVar[int]
+    TARGET_P95_MS_FIELD_NUMBER: _ClassVar[int]
+    TARGET_P99_MS_FIELD_NUMBER: _ClassVar[int]
+    MAX_QUEUE_MS_FIELD_NUMBER: _ClassVar[int]
+    MINIMUM_THROUGHPUT_FIELD_NUMBER: _ClassVar[int]
+    MAXIMUM_ERROR_RATE_FIELD_NUMBER: _ClassVar[int]
+    MAXIMUM_COST_PER_JOB_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     task_type: str
     handler: str
@@ -217,7 +238,20 @@ class Task(_message.Message):
     input_from: str
     callback_url: str
     memory_auto: bool
-    def __init__(self, task_id: _Optional[str] = ..., task_type: _Optional[str] = ..., handler: _Optional[str] = ..., model: _Optional[str] = ..., version: _Optional[str] = ..., framework: _Optional[str] = ..., priority: _Optional[int] = ..., timeout: _Optional[int] = ..., max_retries: _Optional[int] = ..., deadline: _Optional[str] = ..., queue: _Optional[str] = ..., concurrency_limit: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., group_id: _Optional[str] = ..., scheduled_at: _Optional[str] = ..., repeat_every: _Optional[float] = ..., depends_on: _Optional[_Iterable[str]] = ..., memory_estimate: _Optional[int] = ..., model_memory_mb: _Optional[int] = ..., compute_capability: _Optional[str] = ..., cuda_version: _Optional[str] = ..., batch_size: _Optional[int] = ..., batch_key: _Optional[str] = ..., max_batch_size: _Optional[int] = ..., max_batch_wait_ms: _Optional[int] = ..., resumable: _Optional[bool] = ..., requires_model_cache: _Optional[bool] = ..., allow_batching: _Optional[bool] = ..., resume_state_json: _Optional[bytes] = ..., progress: _Optional[float] = ..., input_url: _Optional[str] = ..., output_url: _Optional[str] = ..., data_format: _Optional[str] = ..., user_id: _Optional[str] = ..., team_id: _Optional[str] = ..., project_id: _Optional[str] = ..., tags: _Optional[_Mapping[str, str]] = ..., created_at: _Optional[str] = ..., retry_strategy: _Optional[str] = ..., retry_backoff: _Optional[float] = ..., retry_max_delay: _Optional[float] = ..., input_from: _Optional[str] = ..., callback_url: _Optional[str] = ..., memory_auto: _Optional[bool] = ...) -> None: ...
+    max_concurrent_batches: int
+    max_inflight_jobs: int
+    tenant_id: str
+    service_class: str
+    scheduling: str
+    preemption_policy: str
+    target_p50_ms: float
+    target_p95_ms: float
+    target_p99_ms: float
+    max_queue_ms: float
+    minimum_throughput: float
+    maximum_error_rate: float
+    maximum_cost_per_job: float
+    def __init__(self, task_id: _Optional[str] = ..., task_type: _Optional[str] = ..., handler: _Optional[str] = ..., model: _Optional[str] = ..., version: _Optional[str] = ..., framework: _Optional[str] = ..., priority: _Optional[int] = ..., timeout: _Optional[int] = ..., max_retries: _Optional[int] = ..., deadline: _Optional[str] = ..., queue: _Optional[str] = ..., concurrency_limit: _Optional[int] = ..., idempotency_key: _Optional[str] = ..., group_id: _Optional[str] = ..., scheduled_at: _Optional[str] = ..., repeat_every: _Optional[float] = ..., depends_on: _Optional[_Iterable[str]] = ..., memory_estimate: _Optional[int] = ..., model_memory_mb: _Optional[int] = ..., compute_capability: _Optional[str] = ..., cuda_version: _Optional[str] = ..., batch_size: _Optional[int] = ..., batch_key: _Optional[str] = ..., max_batch_size: _Optional[int] = ..., max_batch_wait_ms: _Optional[int] = ..., resumable: _Optional[bool] = ..., requires_model_cache: _Optional[bool] = ..., allow_batching: _Optional[bool] = ..., resume_state_json: _Optional[bytes] = ..., progress: _Optional[float] = ..., input_url: _Optional[str] = ..., output_url: _Optional[str] = ..., data_format: _Optional[str] = ..., user_id: _Optional[str] = ..., team_id: _Optional[str] = ..., project_id: _Optional[str] = ..., tags: _Optional[_Mapping[str, str]] = ..., created_at: _Optional[str] = ..., retry_strategy: _Optional[str] = ..., retry_backoff: _Optional[float] = ..., retry_max_delay: _Optional[float] = ..., input_from: _Optional[str] = ..., callback_url: _Optional[str] = ..., memory_auto: _Optional[bool] = ..., max_concurrent_batches: _Optional[int] = ..., max_inflight_jobs: _Optional[int] = ..., tenant_id: _Optional[str] = ..., service_class: _Optional[str] = ..., scheduling: _Optional[str] = ..., preemption_policy: _Optional[str] = ..., target_p50_ms: _Optional[float] = ..., target_p95_ms: _Optional[float] = ..., target_p99_ms: _Optional[float] = ..., max_queue_ms: _Optional[float] = ..., minimum_throughput: _Optional[float] = ..., maximum_error_rate: _Optional[float] = ..., maximum_cost_per_job: _Optional[float] = ...) -> None: ...
 
 class Submission(_message.Message):
     __slots__ = ("task", "input_json", "client_id", "callback_url")
@@ -258,7 +292,7 @@ class Results(_message.Message):
     def __init__(self, results: _Optional[_Iterable[_Union[Result, _Mapping]]] = ...) -> None: ...
 
 class Result(_message.Message):
-    __slots__ = ("job_id", "task_id", "status", "worker_id", "started_at", "completed_at", "execution_time", "result_data_json", "result_url", "error_message", "error_code", "retry_count", "resume_state_json", "progress", "batch_size", "peak_memory_mb", "model_cache_hit", "model_load_time", "gpu_memory_used", "gpu_utilization", "queue_time", "context_switch_time")
+    __slots__ = ("job_id", "task_id", "status", "worker_id", "started_at", "completed_at", "execution_time", "result_data_json", "result_url", "error_message", "error_code", "retry_count", "resume_state_json", "progress", "batch_size", "peak_memory_mb", "model_cache_hit", "model_load_time", "gpu_memory_used", "gpu_utilization", "queue_time", "context_switch_time", "attempt_id", "dispatch_id", "gpu_seconds", "cpu_seconds", "ram_mb", "cpu_prepare_seconds", "transfer_seconds", "energy_joules", "cpu_finalize_seconds", "model_restore_time")
     JOB_ID_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
@@ -281,6 +315,16 @@ class Result(_message.Message):
     GPU_UTILIZATION_FIELD_NUMBER: _ClassVar[int]
     QUEUE_TIME_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_SWITCH_TIME_FIELD_NUMBER: _ClassVar[int]
+    ATTEMPT_ID_FIELD_NUMBER: _ClassVar[int]
+    DISPATCH_ID_FIELD_NUMBER: _ClassVar[int]
+    GPU_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    CPU_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    RAM_MB_FIELD_NUMBER: _ClassVar[int]
+    CPU_PREPARE_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    TRANSFER_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    ENERGY_JOULES_FIELD_NUMBER: _ClassVar[int]
+    CPU_FINALIZE_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    MODEL_RESTORE_TIME_FIELD_NUMBER: _ClassVar[int]
     job_id: str
     task_id: str
     status: str
@@ -303,4 +347,14 @@ class Result(_message.Message):
     gpu_utilization: float
     queue_time: float
     context_switch_time: float
-    def __init__(self, job_id: _Optional[str] = ..., task_id: _Optional[str] = ..., status: _Optional[str] = ..., worker_id: _Optional[str] = ..., started_at: _Optional[str] = ..., completed_at: _Optional[str] = ..., execution_time: _Optional[float] = ..., result_data_json: _Optional[bytes] = ..., result_url: _Optional[str] = ..., error_message: _Optional[str] = ..., error_code: _Optional[str] = ..., retry_count: _Optional[int] = ..., resume_state_json: _Optional[bytes] = ..., progress: _Optional[float] = ..., batch_size: _Optional[int] = ..., peak_memory_mb: _Optional[int] = ..., model_cache_hit: _Optional[bool] = ..., model_load_time: _Optional[float] = ..., gpu_memory_used: _Optional[int] = ..., gpu_utilization: _Optional[float] = ..., queue_time: _Optional[float] = ..., context_switch_time: _Optional[float] = ...) -> None: ...
+    attempt_id: str
+    dispatch_id: str
+    gpu_seconds: float
+    cpu_seconds: float
+    ram_mb: float
+    cpu_prepare_seconds: float
+    transfer_seconds: float
+    energy_joules: float
+    cpu_finalize_seconds: float
+    model_restore_time: float
+    def __init__(self, job_id: _Optional[str] = ..., task_id: _Optional[str] = ..., status: _Optional[str] = ..., worker_id: _Optional[str] = ..., started_at: _Optional[str] = ..., completed_at: _Optional[str] = ..., execution_time: _Optional[float] = ..., result_data_json: _Optional[bytes] = ..., result_url: _Optional[str] = ..., error_message: _Optional[str] = ..., error_code: _Optional[str] = ..., retry_count: _Optional[int] = ..., resume_state_json: _Optional[bytes] = ..., progress: _Optional[float] = ..., batch_size: _Optional[int] = ..., peak_memory_mb: _Optional[int] = ..., model_cache_hit: _Optional[bool] = ..., model_load_time: _Optional[float] = ..., gpu_memory_used: _Optional[int] = ..., gpu_utilization: _Optional[float] = ..., queue_time: _Optional[float] = ..., context_switch_time: _Optional[float] = ..., attempt_id: _Optional[str] = ..., dispatch_id: _Optional[str] = ..., gpu_seconds: _Optional[float] = ..., cpu_seconds: _Optional[float] = ..., ram_mb: _Optional[float] = ..., cpu_prepare_seconds: _Optional[float] = ..., transfer_seconds: _Optional[float] = ..., energy_joules: _Optional[float] = ..., cpu_finalize_seconds: _Optional[float] = ..., model_restore_time: _Optional[float] = ...) -> None: ...

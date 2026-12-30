@@ -81,7 +81,9 @@ def infer(model: str, net: Any, x: Any) -> list[dict[str, Any]]:
     "load.forward",
     batch_size="auto",
     max_batch_size=16,
-    microbatch_size=8,
+    microbatch_size=int(os.getenv("GPU_LOAD_MICROBATCH_SIZE", "8")),
+    prepare_workers=int(os.getenv("GPU_LOAD_PREPARE_WORKERS", "1")),
+    prefetch=int(os.getenv("GPU_LOAD_PREFETCH", "1")),
     prepare=lambda ctx, x: prepare(ctx.task.model, x),
     transfer=True,
 )

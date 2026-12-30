@@ -47,6 +47,11 @@ class JobsStub:
                 request_serializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Empty.SerializeToString,
                 response_deserializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Document.FromString,
                 _registered_method=True)
+        self.Cluster = channel.unary_unary(
+                '/gpu_utilizer.v1.Jobs/Cluster',
+                request_serializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.ClusterRequest.SerializeToString,
+                response_deserializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Document.FromString,
+                _registered_method=True)
         self.Agents = channel.unary_unary(
                 '/gpu_utilizer.v1.Jobs/Agents',
                 request_serializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Empty.SerializeToString,
@@ -222,6 +227,12 @@ class JobsServicer:
         raise NotImplementedError('Method not implemented!')
 
     def Status(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def Cluster(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -433,6 +444,11 @@ def add_JobsServicer_to_server(servicer, server):
             'Status': grpc.unary_unary_rpc_method_handler(
                     servicer.Status,
                     request_deserializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Empty.FromString,
+                    response_serializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Document.SerializeToString,
+            ),
+            'Cluster': grpc.unary_unary_rpc_method_handler(
+                    servicer.Cluster,
+                    request_deserializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.ClusterRequest.FromString,
                     response_serializer=gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Document.SerializeToString,
             ),
             'Agents': grpc.unary_unary_rpc_method_handler(
@@ -652,6 +668,33 @@ class Jobs:
             target,
             '/gpu_utilizer.v1.Jobs/Status',
             gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Empty.SerializeToString,
+            gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Document.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Cluster(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gpu_utilizer.v1.Jobs/Cluster',
+            gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.ClusterRequest.SerializeToString,
             gpu__utilizer_dot_api_dot_v1_dot_jobs__pb2.Document.FromString,
             options,
             channel_credentials,

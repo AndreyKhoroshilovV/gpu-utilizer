@@ -242,7 +242,8 @@ A submission-only service needs `jobs:submit`. Reading results requires `jobs:re
 | --- | --- | --- |
 | `MAX_QUEUE_SIZE`, `MAX_SCHEDULED_SIZE` | Admission to the corresponding priority queue | Ready and scheduled submissions have separate limits. When full, a single `POST /jobs` can return HTTP 429. |
 | `USER_LIMIT`, `TEAM_LIMIT`, `PROJECT_LIMIT` | Claiming a job | At the limit for a supplied identifier, the job waits for a slot. |
-| `HANDLER_LIMITS`, `concurrency_limit` | Claiming work for a handler | The lower limit applies when both are set. |
+| `HANDLER_LIMITS`, `max_inflight_jobs`, `concurrency_limit` | Individual running jobs per handler | The tightest applicable cap wins. |
+| `max_concurrent_batches`, integer `concurrency` | Simultaneous dispatches per handler | A batch occupies one slot until the last running member leaves. |
 | `MAX_WORKERS` | Starting a local process | Caps all worker processes across the agent's devices. |
 | `MAX_RESULT_BYTES` | Serializing a result | Limits the size of the result record. Large binary outputs can use files. |
 
@@ -267,6 +268,7 @@ The table omits the [configured namespace](gpu_utilizer/config/settings.py), whi
 | `delay`, `periodic` | Sorted sets | Time of the next eligible run for a delayed job, retry or recurring schedule |
 | `running`, `processing` | Hash, sorted set | Active attempts by job ID and their lease expiration times |
 | `usage`, `stats:<p>` | Hashes | Concurrent use by handler and owner, plus counters and timing totals by priority |
+| `batches:<handler>` | Hash | Number of active job leases for each dispatch ID. Redis removes the field on the final release. |
 | `result:<id>` | String | Encoded successful result, which may contain a reference to a [shared artifact](gpu_utilizer/artifacts.py) |
 | `job:<id>:history`, `recent` | List, sorted set | Last 128 transitions per job and up to 10,000 recently updated job IDs |
 | `dead` | List | Failed job IDs retained for manual replay |
@@ -416,7 +418,7 @@ After six failed delivery attempts it drops the notification. Receivers should h
 
 ## How an agent selects work
 
-Each agent runs its own [scheduler](gpu_utilizer/core/scheduler.py) and compares only its local devices. It makes three decisions. First it identifies candidates in the queue, then finds a suitable process and finally requests job leases after reserving the process.
+Each agent has its own [scheduler](gpu_utilizer/core/scheduler.py). It reads queue metadata, checks the local pool, ranks compatible offers when peers are available and reserves a local process before claiming jobs in Redis.
 Two agents can therefore consider the same jobs while one prepares a plan.
 
 ```mermaid
@@ -470,11 +472,26 @@ The [compatibility key](gpu_utilizer/core/admission.py) compares several sets of
 | --- | --- |
 | Execution | Handler name, model, version, framework and task type |
 | Input format | `batch_key`, `batch_size`, `data_format` and the `shape`, `dtype` and `precision` tags |
-| Routing and ownership | Queue, priority, user, team and project |
+| Routing and ownership | Queue, priority and the owner IDs required by the worker policy |
 | Execution constraints | Timeout, batch and concurrency limits, memory estimates, caching mode, CUDA and GPU compute capability requirements |
 
+The [registered handler](docs/gpu-execution.md#sharing-a-batch) controls `batch_isolation`. The default `"user"` requires matching team, project and user. `"project"` permits different users on the same team and project. `"team"` requires a matching nonempty team to share across projects. `"shared"` allows all owners. If workers for this handler on the agent disagree, the scheduler falls back to `"user"`. The selected worker checks its registration again after dispatch, including on child restart. Redis checks quotas and accounts for each original owner separately. Result routing uses the job ID.
+
+With one CPU worker and Redis Lua emulation, the [scheduler test](tests/test_scheduler.py) submits 16 compatible jobs. The [predictor test](tests/test_prediction.py) separately cycles through owners at a fixed workload and batch width, requesting a prediction before each of 1,200 observations.
+
+| Users | Batches by default | Batches with sharing | Time estimates keyed by owner | Time estimates keyed by computation |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 1 | 1,196 | 1,196 |
+| 4 | 4 | 1 | — | — |
+| 16 | 16 | 1 | 1,136 | 1,196 |
+| 256 | — | — | 176 | 1,196 |
+| 257 | — | — | 0 | 1,196 |
+| 300 | — | — | 0 | 1,196 |
+
+Four observations train the first estimate. With more than 256 owners, cycling through owner-specific profiles evicted each one before its next observation. Sharing measurements solves that case even for isolated batches. More than 256 distinct computations can still exhaust the cache. Dashes mark cases outside each test.
+
 Compatible requests retain arrival order. Resumable jobs, jobs with saved state and requests with `allow_batching=False` run individually.
-The batch size cannot exceed the smallest of the request and handler batch limits, their concurrency limits and any temporary cap from an out-of-memory error. Each member keeps its own absolute deadline.
+The batch size respects the request and handler size caps, remaining job quotas and any temporary cap after an out-of-memory error. A separate batch limit controls how many dispatches can run concurrently. All members of one dispatch share a Redis batch ID and keep their own attempt tokens and deadlines.
 
 The scheduler checks whether at least one more request could fit. If it cannot, there is no benefit in waiting. Otherwise the initial collection window is the smaller `max_batch_wait_ms` of the request and handler. Adaptive scheduling may shorten it.
 The `time.perf_counter()` timer runs from the earliest wait in the group. Canceling the head leaves the other members' timer intact.
@@ -502,6 +519,30 @@ When cache space must be reclaimed, the plan records the shortfall in `reclaim_m
 
 **Worked example.** A GPU reports 3,328 MiB free. The operator reserves 256 MiB and other assignments consume another 512 MiB of the budget. That leaves 2,560 MiB. At 512 MiB per input with no higher measured peaks, a warm process can take five of eight requests.
 If it also needs 1,536 MiB of weights, only two requests fit without eviction. Another application can still allocate memory after the reading.
+
+### How agents agree on a device
+
+[The registry](gpu_utilizer/core/agent_registry.py) renews an exclusive lease for each hardware UUID. A revision identifies its current offer. Each reader follows a change index, including explicit departures, and indexes reports by handler in memory. Agents can see different revisions during an update. A preferred device only influences the order of attempts. Redis checks ownership and the accepting agent's revision before granting each attempt.
+
+```mermaid
+flowchart TD
+    Q[Queue candidates] --> L{Local admission}
+    L -->|No safe worker| B[Backfill or recheck]
+    L -->|Worker found| D{Distributed ranking}
+    D -->|Off| C[Claim in Redis]
+    D -->|On| F[Filter stale and incompatible offers]
+    F --> R[Compare service time, costs and risk]
+    R -->|Local choice| C
+    R -->|Peer preferred| W[Bounded wait]
+    W -->|Still queued| L
+    C -->|Lost lease or exceeded quota| B
+    C -->|Accepted items| P[Execute one batch]
+    P --> U[Settle each attempt]
+```
+
+The [placement index](gpu_utilizer/core/placement.py) reuses the [workload profile](gpu_utilizer/core/prediction.py) independently of ownership. A shared batch still requires the same tenant and matching effective [service policies](gpu_utilizer/core/objectives.py). [Accounting](docs/accounting.md) reserves each member's share and records overlapping device intervals once. The [CPU controller](docs/cpu-tuning.md) limits host-wide demand before Redis grants the jobs.
+
+The [forecaster](gpu_utilizer/core/forecast.py) combines measured arrivals and scheduled releases. A short controller lease serializes [consolidation](docs/providers.md) and resource changes. The API can run that controller with all GPU processes stopped. [Deployment, job lifecycle and recovery](docs/cluster.md) · [Tests and limits](docs/ci.md).
 
 ### Choosing between eligible GPUs
 
@@ -546,13 +587,13 @@ Completion releases the process and wakes the scheduler. With `ENABLE_PREEMPTION
 
 ### How measurements influence the next decision
 
-The [resource predictor](gpu_utilizer/core/prediction.py) receives one observation per fully acknowledged successful batch. Profiles distinguish GPU, handler, model, version, input format and ownership. The agent stores up to 256 profiles with the latest 64 observations each.
+The [resource predictor](gpu_utilizer/core/prediction.py) receives one observation per fully acknowledged successful batch. The profile key uses the GPU plus the execution and input format rows of the table above. It excludes all three owner IDs, queue and priority. The number of grouped jobs varies within a profile. An individual request’s `batch_size` stays fixed. The agent stores up to 256 profiles with the latest 64 observations each.
 With `PERSIST_PROFILES=true`, numeric samples and profile dimensions persist per device for seven days without request inputs.
 
 - Execution time excludes model loading. After four usable samples, the predictor fits a line to the median duration at each size. For memory it uses maxima and shifts the line up to cover every observed peak.
 - With just one measured size, duration predictions apply only to that size. With several sizes, the range extends from the smallest to twice the largest. Automatic memory estimation adds a 25% margin and sets a 64 MiB minimum.
 - Adaptive batching compares sizes with at least three measurements each. A smaller size can replace the measured upper limit if it delivers over 5% more jobs per second. The planner also compares observed throughput across sizes on the selected worker after three samples at the largest available size.
-- A `GPU_OOM` in a multi-job batch caps the same compatibility key on that GPU at half the failed size rounded down, with a minimum of one, for 60 seconds. Any stricter active cap remains in force.
+- A `GPU_OOM` in a multi-job batch caps the same computation on that GPU across owners and queues at half the failed size rounded down, with a minimum of one, for 60 seconds. Any stricter active cap remains in force.
 
 ### When the agent adds or removes a process
 
@@ -620,7 +661,7 @@ Two independent buffers serve different parts of the path to the GPU. Each belon
 `SHARED_MEMORY_THRESHOLD_BYTES` defaults to 1,048,576. For strings, the threshold applies to
 the character count before UTF-8 encoding. `SharedInputs` inspects up to three levels of dictionaries
 and lists with up to 64 elements each. A zero threshold or allocation failure routes the data
-through the `Pipe`. If the data is absent and `input_url` starts with `artifact://`, `_prepare`
+through the `Pipe`. If the data is absent and `input_url` starts with `artifact://`, the worker
 reads the artifact before running the `before` hooks and `prepare` for each job.
 
 With `transfer=True`, preparation must return dense PyTorch CPU tensors of matching shape and dtype
@@ -635,8 +676,18 @@ a blocking copy. With `transfer=False`, a batched handler receives a list of pre
 batch by `microbatch_size`. The handler receives the first item's context. `ctx.batch` contains
 the contexts of the current microbatch only.
 
-1. `_pipeline` prepares the first microbatch synchronously. A pool of two CPU threads can then
-   prepare the next microbatch and finish the previous one while the GPU computes.
+An independent decoder enables [two CPU pools](docs/cpu-tuning.md). `prefetch` sets the lookahead and `max_preparing_batches` limits active CPU microbatches. The worker reserves output slots in input order so a slow first read always has room. When decoding is the last preparation step, the worker takes the slot before decoding.
+
+```mermaid
+flowchart LR
+    A["Read and decode"] --> B["Reserve ready_queue_size slot"]
+    B --> C["Prepare on CPU"]
+    C --> D["Copy to GPU"]
+    D --> E["CUDA compute"]
+    E --> F["Collect results"]
+```
+
+1. By default `_pipeline` prepares the first microbatch synchronously. Two coordination threads can stage the next transfer and finish the previous output while the GPU computes. For thread-safe CPU hooks a [separate bounded pool](docs/gpu-execution.md#reading-and-decoding-on-cpu) can read artifacts and prepare inputs concurrently. The window covers the current microbatch and up to `prefetch` more within this dispatch. On failure it cancels pending reads and drains running callbacks before the next batch.
 2. `_compute` selects a compute stream. `wait_event` makes it wait for the copy and
    `record_stream` protects the input tensor's storage from premature reuse.
 3. A batched handler returns a list or tuple with one result per input. A length mismatch fails
@@ -917,7 +968,7 @@ Consider a photo service. It needs to classify each new upload quickly and recom
 
 [Triton](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/batcher.html) supports priorities, bounded queue delay and dynamic request batching. It has a sequence batcher for stateful requests. In [Ray Serve](https://docs.ray.io/en/latest/serve/advanced-guides/dyn-req-batch.html), a handler can collect requests until it reaches its batch size or wait limit.
 
-In GPU Utilizer the agent decides **before sending input to a worker**. It sees the queue, free memory, outstanding reservations and the models loaded in each process. Two identical images at different priorities stay in separate batches. Requests to the same model with different `user_id` values also run separately.
+In GPU Utilizer the agent decides **before sending input to a worker**. It sees the queue, free memory, outstanding reservations and the models loaded in each process. Two identical images at different priorities stay in separate batches. Different `user_id` values also run separately unless the registered handler permits sharing. See the [measured comparison with Celery and direct PyTorch](docs/load.md#comparing-queues).
 
 If a handler calls a model server, a request can wait for a batch twice. When measuring latency, start with batching at one layer. Then compare throughput and 95th-percentile latency at the same arrival rate.
 
@@ -933,7 +984,7 @@ For example, if two containers see the same GPU UUID and share a Redis database,
 
 If [Sidekiq](https://github.com/sidekiq/sidekiq/wiki/The-Basics) or [Celery](https://docs.celeryq.dev/en/stable/userguide/canvas.html) already handles uploads, the application can keep that step. Once the image is ready, submit a job through the API and store its ID. The next step can fetch the result by ID or receive a notification. Decide which component retries each operation so that retrying an outer job does not repeat a completed computation.
 
-The [load test harness](docs/load.md) includes a Triton client. Tests simulated its HTTP responses. The project has no controlled performance or cost comparison of all these systems on the same workload.
+See [GPU Utilizer, Celery and direct PyTorch](docs/load.md#comparing-queues) and [Triton and Ray Serve over HTTP](docs/load.md#triton-and-ray-serve). Both experiments used the same JPEG files and ResNet-18 weights. The first submitted a burst of IDs. The second sent one tensor request at a time. Compare each path to its own PyTorch control. Neither experiment measures production cost.
 
 ## Extending the system and testing changes
 

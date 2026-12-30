@@ -44,9 +44,11 @@ def _source() -> str:
             inspect.getsource(tuning),
             """from statistics import median
 from gpu_utilizer.core.prediction import _Line, _MIN_SAMPLES
-from gpu_utilizer.handlers import resolve_handler_name
+from gpu_utilizer.handlers import BatchIsolation, batch_owner, resolve_handler_name
 from gpu_utilizer.models.task import GPUTask""",
+            inspect.getsource(prediction.workload_key),
             inspect.getsource(admission.batch_key),
+            inspect.getsource(admission.group_key),
             inspect.getsource(admission.batch_groups),
             inspect.getsource(prediction._fit),
         ]
@@ -132,10 +134,21 @@ def _benchmarks(native: ModuleType, rounds: int) -> list[dict[str, Any]]:
     ]
     mixed = [(str(i), task.model_copy(update=v)) for i, v in enumerate(variants)]
     allowed = {"benchmark.forward"}
-    if admission.batch_groups(
-        mixed, allowed, running, now.timestamp()
-    ) != native.batch_groups(mixed, allowed, running, now.timestamp()):
-        raise RuntimeError("mypyc changed eligibility or grouping of mixed requests")
+    policies: list[dict[str, admission.BatchIsolation] | None] = [
+        None,
+        {"benchmark.forward": "project"},
+        {"benchmark.forward": "team"},
+        {"benchmark.forward": "shared"},
+    ]
+    for shared_handlers in policies:
+        if admission.batch_groups(
+            mixed, allowed, running, now.timestamp(), shared_handlers
+        ) != native.batch_groups(
+            mixed, allowed, running, now.timestamp(), shared_handlers
+        ):
+            raise RuntimeError(
+                "mypyc changed eligibility or grouping of mixed requests"
+            )
     results = [
         _compare(
             "batch_key",

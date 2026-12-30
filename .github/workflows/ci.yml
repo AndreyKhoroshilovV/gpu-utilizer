@@ -33,6 +33,23 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync ty check --error-on-warning
+      - name: Verify the generated job and management protocol
+        run: |
+          uv run --no-sync python -m grpc_tools.protoc -I. --python_out=. --pyi_out=. --grpc_python_out=. gpu_utilizer/api/v1/jobs.proto
+          git diff --exit-code -- gpu_utilizer/api/v1/
+      - name: Check provider SDK contracts without credentials
+        run: |
+          uv sync --locked --extra aws --extra gcp --extra kubernetes
+          uv run --no-sync pytest -q tests/test_providers.py tests/test_consolidation.py
+        env:
+          AWS_EC2_METADATA_DISABLED: "true"
+
+      - name: Smoke test synthetic placement against disposable Redis
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y redis-server
+          .venv/bin/python -B -m scripts.cluster_benchmark --smoke --trials 10 --output "$RUNNER_TEMP/cluster.json"
+          .venv/bin/python -B -m scripts.cluster_recovery
 
   test:
     runs-on: ubuntu-latest
@@ -65,8 +82,13 @@ jobs:
         env:
           COVERAGE_RCFILE: ${{ github.workspace }}/pyproject.toml
           COVERAGE_FILE: ${{ runner.temp }}/.coverage
+          CUDA_VISIBLE_DEVICES: "-1"
+          OMP_NUM_THREADS: "1"
+          AWS_EC2_METADATA_DISABLED: "true"
         run: |
-          uv sync --locked --extra monitoring --group coverage
+          uv sync --locked --extra monitoring --extra aws --extra gcp --extra kubernetes --group coverage
+          # Exercise tensor and image adapters with CPU wheels matching uv.lock.
+          uv pip install --torch-backend=cpu "torch==2.15.0" "torchvision==0.29.2" "pillow==13.0.0"
           .venv/bin/python -B -m coverage run -m pytest -m "not gpu"
           .venv/bin/python -B -m coverage combine
           .venv/bin/python -B -m coverage report --show-missing

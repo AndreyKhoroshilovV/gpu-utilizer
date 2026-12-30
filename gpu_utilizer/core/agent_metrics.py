@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import socket
 import time
@@ -12,6 +14,7 @@ from typing import Any
 from ..models.task import GPUStatusInfo, JobResult, JobStatus, SystemStatus
 from ..models.worker import WorkerStatus, has_telemetry
 from ..workers.worker_pool import WorkerPool
+from .placement import fresh_snapshot
 
 _WORKER_SUMS = (
     "model_cache_hits",
@@ -29,6 +32,7 @@ _WORKER_SUMS = (
     "cuda_graph_replays",
     "cuda_graph_fallbacks",
     "cpu_prepare_seconds",
+    "cpu_decode_seconds",
     "cpu_finalize_seconds",
     "transfer_seconds",
     "pinned_pool_hits",
@@ -56,10 +60,77 @@ def _percentiles(values: Iterable[float]) -> dict:
     samples = sorted(values)
     return {
         f"p{p}": (
-            round(samples[math.ceil(p * len(samples) / 100) - 1], 3) if samples else 0
+            round(samples[math.ceil(p * len(samples) / 100) - 1], 3)
+            if samples
+            else None
         )
         for p in (50, 95, 99)
     }
+
+
+def _profile_label(signature: str) -> str:
+    """Keep the handler and batch width for diagnostics, redact shape and tags."""
+    digest = hashlib.blake2s(signature.encode(), digest_size=12).hexdigest()
+    try:
+        parts = json.loads(signature)
+    except ValueError:
+        return digest
+    if not (
+        isinstance(parts, list)
+        and len(parts) >= 3
+        and isinstance(parts[0], str)
+        and isinstance(parts[-1], int)
+    ):
+        return digest
+    return json.dumps([parts[0], digest, parts[-1]])
+
+
+class HostLoad:
+    """CPU occupancy between two host samples, independent of process count."""
+
+    def __init__(self) -> None:
+        self.previous: tuple[int, int] | None = None
+        self.last = 0.0
+        self.value: float | None = None
+
+    def sample(self) -> float | None:
+        now = time.monotonic()
+        if now - self.last < 0.8:
+            return self.value
+        self.last, self.value = now, None
+        import sys
+
+        try:
+            if sys.platform == "win32":
+                import ctypes
+
+                times = [ctypes.c_ulonglong() for _ in range(3)]
+                if not ctypes.windll.kernel32.GetSystemTimes(
+                    *(ctypes.byref(t) for t in times)
+                ):
+                    return None
+                idle, kernel, user = [t.value for t in times]
+                total = kernel + user
+            elif sys.platform == "linux":
+                with open("/proc/stat", encoding="ascii") as f:
+                    ticks = [int(x) for x in f.readline().split()[1:9]]
+                idle = ticks[3] + ticks[4]
+                total = sum(ticks)
+            else:
+                return None
+        except (OSError, ValueError, AttributeError, IndexError):
+            return None
+
+        if self.previous and total > self.previous[0]:
+            self.value = max(
+                0.0,
+                min(
+                    100.0,
+                    100 * (1 - (idle - self.previous[1]) / (total - self.previous[0])),
+                ),
+            )
+        self.previous = total, idle
+        return self.value
 
 
 class AgentMetrics:
@@ -90,6 +161,7 @@ class AgentMetrics:
         """Record end-to-end timing and outcome counters for one completed attempt."""
         if result.status == JobStatus.COMPLETED:
             self.counters["completed"] += 1
+            self.counters["gpu_timed_jobs"] += int(result.gpu_seconds is not None)
         elif result.status == JobStatus.YIELDED:
             self.counters["yielded"] += 1
         elif result.status in (JobStatus.FAILED, JobStatus.TIMEOUT):
@@ -112,7 +184,13 @@ class AgentMetrics:
         )
         counters["throughput"] = counters["completed"] / max(1.0, now - self.start)
         profiles: dict[str, Any] = (
-            {"retired": pool.retired_profiles} if pool.retired_profiles else {}
+            {
+                "retired": {
+                    _profile_label(k): v for k, v in pool.retired_profiles.items()
+                }
+            }
+            if pool.retired_profiles
+            else {}
         )
         workers = []
         events = list(getattr(pool, "retired_model_events", ()))
@@ -125,7 +203,7 @@ class AgentMetrics:
             row["resident_models"] = sorted(worker.resident_models)
             if wid in pool.busy_workers:
                 row["status"] = WorkerStatus.BUSY.value
-                row["current_task_id"] = pool.busy_workers[wid].task_id
+                row["current_task_id"] = None
             workers.append(row)
             stats = worker.metrics()
             row["process_peak_mb"] = stats.get("process_peak_mb", 0)
@@ -142,7 +220,10 @@ class AgentMetrics:
                 if m.get("on_cpu")
             )
             counters["model_cpu_mb"] += row["model_cpu_mb"]
-            profiles[wid] = stats.get("profiles", {})
+            # Worker profile keys can contain caller-supplied shape and batch tags.
+            profiles[wid] = {
+                _profile_label(k): v for k, v in stats.get("profiles", {}).items()
+            }
             for key in _WORKER_SUMS:
                 counters[key] += stats.get(key, 0)
         devices = []
@@ -235,11 +316,15 @@ def system_status(agents: list[dict], queue_stats: dict, uptime: float) -> Syste
     reports = [a["metrics"] for a in agents]
     metrics = {k: sum(row.get(k, 0) for row in reports) for k in _AGENT_SUMS}
     metrics["agent_count"] = len(agents)
+    metrics["server_ids"] = {
+        a["agent_id"]: a.get("server_id") or a.get("hostname") for a in agents
+    }
     metrics["profiles"] = {a["agent_id"]: a["metrics"]["profiles"] for a in agents}
     metrics["prediction"] = {
         a["agent_id"]: a["metrics"].get("prediction", {}) for a in agents
     }
     metrics["cost"] = _cost(agents)
+    metrics["cluster"] = cluster_metrics(agents, metrics)
     metrics["scheduling"] = {
         a["agent_id"]: a["metrics"].get("scheduling", {}) for a in agents
     }
@@ -268,14 +353,25 @@ def system_status(agents: list[dict], queue_stats: dict, uptime: float) -> Syste
     metrics["peak_memory_mb"] = max(
         (row["peak_memory_mb"] for row in reports), default=0
     )
-    metrics["model_cache_hit_rate"] = metrics["model_cache_hits"] / max(
-        1, metrics["model_cache_hits"] + metrics["model_loads"]
+    lookups = metrics["model_cache_hits"] + metrics["model_loads"]
+    metrics["model_cache_hit_rate"] = (
+        metrics["model_cache_hits"] / lookups if lookups else None
     )
-    metrics["batch_fill_ratio"] = metrics["batch_items"] / max(
-        1, metrics["batch_capacity"]
+    metrics["batch_fill_ratio"] = (
+        metrics["batch_items"] / metrics["batch_capacity"]
+        if metrics["batch_capacity"]
+        else None
     )
-    metrics["gpu_seconds_per_job"] = metrics["gpu_seconds"] / max(
-        1, metrics["completed"]
+    # External engines have no device timer. Older GPU agents only reported
+    # a cumulative timer and completed count, without a sample count.
+    timed = [
+        a["metrics"]
+        for a in agents
+        if a["gpus"] and a["metrics"].get("gpu_seconds") is not None
+    ]
+    timed_jobs = sum(r.get("gpu_timed_jobs", r.get("completed", 0)) for r in timed)
+    metrics["gpu_seconds_per_job"] = (
+        sum(r["gpu_seconds"] for r in timed) / timed_jobs if timed_jobs else None
     )
     for kind in ("latency", "queue_latency"):
         metrics[f"{kind}_ms"] = _percentiles(
@@ -300,3 +396,91 @@ def system_status(agents: list[dict], queue_stats: dict, uptime: float) -> Syste
         throughput=metrics["throughput"],
         error_rate=100 * metrics["execution_errors"] / max(1, metrics["scheduled"]),
     )
+
+
+def cluster_metrics(agents: list[dict], totals: dict) -> dict[str, float]:
+    """Fleet gauges with fixed names. No workload, machine or identity labels."""
+    reports = [a["metrics"]["cluster"] for a in agents if "cluster" in a["metrics"]]
+    result: dict[str, float] = {}
+    if not reports:
+        return result
+    now = time.time()
+    devices = [
+        d
+        for a in agents
+        for d in a.get("inventory", [])
+        if d.get("telemetry_ok") and fresh_snapshot(d, now)
+    ]
+    for state in ("idle", "active"):
+        result[state + "_gpus"] = sum(d.get("state") == state for d in devices)
+    result["allocation_seconds"] = sum(r["allocation_seconds"] for r in reports)
+    gpu_agents = [a["metrics"] for a in agents if a.get("gpus")]
+    completed = sum(r.get("completed", 0) for r in gpu_agents)
+    if completed and all(
+        r.get("cluster", {}).get("energy_joules") is not None for r in gpu_agents
+    ):
+        result["energy_joules_per_completed_job"] = (
+            sum(r["cluster"]["energy_joules"] for r in gpu_agents) / completed
+        )
+    completed_cost = totals["cost"]["usd_per_completed_job"]
+    if completed_cost is not None:
+        result["usd_per_1000_successes"] = 1000 * completed_cost
+    for k in ("decisions", "placements", "conflicts", "fallbacks", "refresh_errors"):
+        result[k] = sum(r["metrics"].get(k, 0) for r in reports)
+    attempts = result["placements"] + result["conflicts"]
+    if attempts:
+        result["placement_success_ratio"] = result["placements"] / attempts
+    for k in ("p50", "p95", "p99"):
+        values = [r["latency_ms"][k] for r in reports if r.get("latency_ms")]
+        if values:
+            result["max_agent_decision_" + k + "_ms"] = max(values)
+    for k in ("violations", "predicted", "rejected", "deadline_misses"):
+        result["slo_" + k] = sum(r["slo"].get(k, 0) for r in reports)
+    # A single outcome can be in several windows. Do not sum their deficits.
+    recovery = [
+        w["rrc"]
+        for r in reports
+        for w in r["slo"].get("windows", ())
+        if w.get("rrc") is not None
+    ]
+    if recovery:
+        result["slo_max_rrc"] = max(recovery)
+    for k in ("confidence", "coverage", "mae", "wape", "actual_mae", "actual_wape"):
+        values = [r["forecast"][k] for r in reports if r["forecast"].get(k) is not None]
+        if values:
+            result["forecast_" + k] = sum(values) / len(values)
+    for k in (
+        "useful_warmups",
+        "wasted_warmups",
+        "avoided_cold_starts",
+        "wasted_cost_usd",
+        "wasted_seconds",
+        "unpriced_warmups",
+    ):
+        if k == "wasted_cost_usd" and any(
+            r["forecast"].get("metrics", {}).get("unpriced_warmups") for r in reports
+        ):
+            continue
+        if any(r["forecast"].get("enabled") for r in reports):
+            result["forecast_" + k] = sum(
+                r["forecast"].get("metrics", {}).get(k, 0) for r in reports
+            )
+    for k in ("drains", "resumes", "rollbacks", "starts", "stops", "provider_errors"):
+        # The controller state is shared, so several readers report the same counters.
+        values = [
+            r["consolidation"]["counters"][k]
+            for r in reports
+            if r.get("consolidation", {}) and "counters" in r["consolidation"]
+        ]
+        if values:
+            result["infrastructure_" + k] = max(values)
+    cpu = [r["cpu"]["stats"] for r in reports if r.get("cpu")]
+    if cpu:
+        for name, keys in (
+            ("decisions", ("accepted", "rollback")),
+            ("oversubscription", ("oversubscription",)),
+            ("admission_denied", ("blocked",)),
+            ("rollbacks", ("rollback",)),
+        ):
+            result["cpu_" + name] = sum(c.get(key, 0) for c in cpu for key in keys)
+    return result

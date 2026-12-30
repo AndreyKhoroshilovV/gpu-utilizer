@@ -1,0 +1,538 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "physical_bytes": 8589934592,
+  "weights": {
+    "sha256": "7d330da4816157540d6bb7838bf63a0f02f573fc48ca4d8de34bb0cbfd514f09",
+    "file_bytes": 4893934904,
+    "unique_fp8_bytes": 4630710272,
+    "unique_fp32_bytes": 18522841088,
+    "slice_bytes": 1543577600,
+    "slice_charge_mib": 1473,
+    "unique_tensors": 217
+  },
+  "working_set_over_physical_vram": 2.1563425064086914,
+  "cache_mib": 3072,
+  "allocator_cap_mib": 4096,
+  "workload": "12 two-block slices of one T5-XXL encoder, FP8 storage and FP32 CUDA, seeded hidden states",
+  "latency": "wave release to client receipt, nearest-rank percentiles, warm slice 0",
+  "validation": "first 16 values, mean and RMS by seed against PyTorch FIFO, max error <= max(0.001, 0.0005 * RMS)",
+  "tokens": 32,
+  "waves": [
+    [
+      [
+        0,
+        0
+      ],
+      [
+        2,
+        1
+      ],
+      [
+        0,
+        2
+      ],
+      [
+        3,
+        3
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        1,
+        5
+      ],
+      [
+        2,
+        6
+      ],
+      [
+        3,
+        7
+      ]
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      [
+        4,
+        9
+      ],
+      [
+        0,
+        10
+      ],
+      [
+        5,
+        11
+      ],
+      [
+        1,
+        12
+      ],
+      [
+        1,
+        13
+      ],
+      [
+        4,
+        14
+      ],
+      [
+        5,
+        15
+      ]
+    ],
+    [
+      [
+        0,
+        16
+      ],
+      [
+        6,
+        17
+      ],
+      [
+        0,
+        18
+      ],
+      [
+        7,
+        19
+      ],
+      [
+        1,
+        20
+      ],
+      [
+        1,
+        21
+      ],
+      [
+        6,
+        22
+      ],
+      [
+        7,
+        23
+      ]
+    ],
+    [
+      [
+        0,
+        24
+      ],
+      [
+        8,
+        25
+      ],
+      [
+        0,
+        26
+      ],
+      [
+        9,
+        27
+      ],
+      [
+        1,
+        28
+      ],
+      [
+        1,
+        29
+      ],
+      [
+        8,
+        30
+      ],
+      [
+        9,
+        31
+      ]
+    ],
+    [
+      [
+        0,
+        32
+      ],
+      [
+        10,
+        33
+      ],
+      [
+        0,
+        34
+      ],
+      [
+        11,
+        35
+      ],
+      [
+        1,
+        36
+      ],
+      [
+        1,
+        37
+      ],
+      [
+        10,
+        38
+      ],
+      [
+        11,
+        39
+      ]
+    ],
+    [
+      [
+        1,
+        40
+      ],
+      [
+        2,
+        41
+      ],
+      [
+        1,
+        42
+      ],
+      [
+        3,
+        43
+      ],
+      [
+        0,
+        44
+      ],
+      [
+        0,
+        45
+      ],
+      [
+        2,
+        46
+      ],
+      [
+        3,
+        47
+      ]
+    ],
+    [
+      [
+        1,
+        48
+      ],
+      [
+        4,
+        49
+      ],
+      [
+        1,
+        50
+      ],
+      [
+        5,
+        51
+      ],
+      [
+        0,
+        52
+      ],
+      [
+        0,
+        53
+      ],
+      [
+        4,
+        54
+      ],
+      [
+        5,
+        55
+      ]
+    ],
+    [
+      [
+        1,
+        56
+      ],
+      [
+        6,
+        57
+      ],
+      [
+        1,
+        58
+      ],
+      [
+        7,
+        59
+      ],
+      [
+        0,
+        60
+      ],
+      [
+        0,
+        61
+      ],
+      [
+        6,
+        62
+      ],
+      [
+        7,
+        63
+      ]
+    ],
+    [
+      [
+        1,
+        64
+      ],
+      [
+        8,
+        65
+      ],
+      [
+        1,
+        66
+      ],
+      [
+        9,
+        67
+      ],
+      [
+        0,
+        68
+      ],
+      [
+        0,
+        69
+      ],
+      [
+        8,
+        70
+      ],
+      [
+        9,
+        71
+      ]
+    ],
+    [
+      [
+        1,
+        72
+      ],
+      [
+        10,
+        73
+      ],
+      [
+        1,
+        74
+      ],
+      [
+        11,
+        75
+      ],
+      [
+        0,
+        76
+      ],
+      [
+        0,
+        77
+      ],
+      [
+        10,
+        78
+      ],
+      [
+        11,
+        79
+      ]
+    ]
+  ],
+  "versions": {
+    "python": "3.11.14",
+    "torch": "2.16.0+cu132",
+    "transformers": "5.27.1",
+    "safetensors": "0.8.0"
+  },
+  "runs": [
+    {
+      "free_before_bytes": 6244044800,
+      "gpu_utilizer": {
+        "jobs": 80,
+        "slice_switches": 41,
+        "seconds": 9.496117000002414,
+        "jobs_per_s": 8.42449603348186,
+        "p50_ms": 642.9324000018823,
+        "p95_ms": 993.0263000023842,
+        "max_ms": 1026.760100001411,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3146.0,
+        "batches": 48,
+        "model_loads": 29,
+        "model_cache_hits": 19,
+        "model_load_ms": 7646.782699994219,
+        "model_evictions": 28,
+        "process_restarts": 0,
+        "oom_count": 0,
+        "max_abs_sample_diff": 0.004150390625,
+        "max_abs_sample_diff_vs_grouped": 6.67572021484375e-05
+      },
+      "pytorch_lru_fifo": {
+        "jobs": 80,
+        "slice_switches": 69,
+        "seconds": 15.72762970000258,
+        "jobs_per_s": 5.086589748484915,
+        "p50_ms": 922.7023999992525,
+        "p95_ms": 1563.6220999986108,
+        "max_ms": 1799.7603999974672,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3010.0,
+        "model_loads": 59,
+        "model_cache_hits": 21,
+        "model_evictions": 58,
+        "model_load_ms": 15039.562800004205,
+        "batches": 80
+      },
+      "pytorch_lru_grouped": {
+        "jobs": 80,
+        "slice_switches": 38,
+        "seconds": 10.63528519999818,
+        "jobs_per_s": 7.522130201079487,
+        "p50_ms": 590.0676999990537,
+        "p95_ms": 1150.5113999992318,
+        "max_ms": 1153.1383999972604,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3010.0,
+        "model_loads": 38,
+        "model_cache_hits": 2,
+        "model_evictions": 37,
+        "model_load_ms": 10067.817100003595,
+        "batches": 40,
+        "max_abs_sample_diff": 0.004150390625
+      }
+    },
+    {
+      "free_before_bytes": 6141341696,
+      "gpu_utilizer": {
+        "jobs": 80,
+        "slice_switches": 41,
+        "seconds": 9.699320799998532,
+        "jobs_per_s": 8.248000210490215,
+        "p50_ms": 653.1743999985338,
+        "p95_ms": 1042.7802999984124,
+        "max_ms": 1070.0272000030964,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3146.0,
+        "batches": 48,
+        "model_loads": 29,
+        "model_cache_hits": 19,
+        "model_load_ms": 7844.105599986506,
+        "model_evictions": 28,
+        "process_restarts": 0,
+        "oom_count": 0,
+        "max_abs_sample_diff": 0.004150390625,
+        "max_abs_sample_diff_vs_grouped": 6.67572021484375e-05
+      },
+      "pytorch_lru_fifo": {
+        "jobs": 80,
+        "slice_switches": 69,
+        "seconds": 15.51554970000143,
+        "jobs_per_s": 5.156117672066277,
+        "p50_ms": 864.1045000003942,
+        "p95_ms": 1563.0348000013328,
+        "max_ms": 1633.5345000006782,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3010.0,
+        "model_loads": 59,
+        "model_cache_hits": 21,
+        "model_evictions": 58,
+        "model_load_ms": 14856.47910001353,
+        "batches": 80
+      },
+      "pytorch_lru_grouped": {
+        "jobs": 80,
+        "slice_switches": 38,
+        "seconds": 9.699329700000817,
+        "jobs_per_s": 8.247992642212509,
+        "p50_ms": 519.6797000025981,
+        "p95_ms": 1016.0472999996273,
+        "max_ms": 1056.08840000059,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3010.0,
+        "model_loads": 38,
+        "model_cache_hits": 2,
+        "model_evictions": 37,
+        "model_load_ms": 9257.699399990088,
+        "batches": 40,
+        "max_abs_sample_diff": 0.004150390625
+      }
+    },
+    {
+      "free_before_bytes": 6049669120,
+      "gpu_utilizer": {
+        "jobs": 80,
+        "slice_switches": 41,
+        "seconds": 9.583471199999622,
+        "jobs_per_s": 8.347705996132504,
+        "p50_ms": 633.7031000002753,
+        "p95_ms": 1009.4892000015534,
+        "max_ms": 1090.5329999986861,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3146.0,
+        "batches": 48,
+        "model_loads": 29,
+        "model_cache_hits": 19,
+        "model_load_ms": 7730.659000008018,
+        "model_evictions": 28,
+        "process_restarts": 0,
+        "oom_count": 0,
+        "max_abs_sample_diff": 0.004150390625,
+        "max_abs_sample_diff_vs_grouped": 6.67572021484375e-05
+      },
+      "pytorch_lru_fifo": {
+        "jobs": 80,
+        "slice_switches": 69,
+        "seconds": 15.2454719999987,
+        "jobs_per_s": 5.247459704757375,
+        "p50_ms": 783.0337999985204,
+        "p95_ms": 1556.165099998907,
+        "max_ms": 1580.1882999985537,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3010.0,
+        "model_loads": 59,
+        "model_cache_hits": 21,
+        "model_evictions": 58,
+        "model_load_ms": 14600.674899989826,
+        "batches": 80
+      },
+      "pytorch_lru_grouped": {
+        "jobs": 80,
+        "slice_switches": 38,
+        "seconds": 9.88125890000083,
+        "jobs_per_s": 8.096134390324828,
+        "p50_ms": 540.2439999998023,
+        "p95_ms": 1033.2535000015923,
+        "max_ms": 1069.440899998881,
+        "peak_allocated_mib": 2984.125,
+        "peak_reserved_mib": 3010.0,
+        "model_loads": 38,
+        "model_cache_hits": 2,
+        "model_evictions": 37,
+        "model_load_ms": 9444.019100010337,
+        "batches": 40,
+        "max_abs_sample_diff": 0.004150390625
+      }
+    }
+  ]
+}

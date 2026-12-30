@@ -1,6 +1,6 @@
 # GPU Utilizer dashboard
 
-[Русский](dashboard.ru.md)
+[Русский](dashboard.ru.md) · [Access control](tenancy.md)
 
 The dashboard opens in English by default. Choose **English** or **Русский** on the
 sign-in page or under **Settings → Language**. Anyone with dashboard access can
@@ -82,6 +82,8 @@ or status. **Recent** shows the last 40 jobs.
   Process counters cover the agent's lifetime. Redis supplies retry and
   lost lease counts. The time selector only affects historical data.
 
+Prometheus exports per-device readings using `device_uuid` and `gpu_id`. If a device UUID is unavailable, the server uses `server_id` and the local GPU index. Ambiguous series are omitted. Prediction counters sum the reports from active agents. Restarting an agent with a new process ID leaves the time series labels unchanged. A reservation lasts for one claimed attempt, so `gpu_utilizer_cluster_reservation_expirations` and `gpu_utilizer_lost_leases` count the same expirations. Do not add them together.
+
 ## Jobs and maintenance
 
 **Submit job** enqueues a job. **Submit and wait** also opens the monitoring
@@ -96,11 +98,48 @@ in that group.
 
 You need `gpu:admin` to manage keys, **Dead letter**, priorities, scaling
 and GPUs, or to retry failed jobs.
-**Drain** is available only for devices on the embedded local agent.
+In **Overview**, **Drain** applies to devices on the embedded local agent.
 It stops new placements on the GPU and waits up to 30 seconds for busy
 processes to finish. If any remain, the device stays in maintenance mode.
 Once they finish, select **Finish drain** and verify that the device has
 zero workers. **Resume** allows new placements.
+
+## Cluster dashboard
+
+Sign in to the dashboard with an authenticated `gpu:admin` account and open **Cluster**. The report loads on entry and refreshes every 30 seconds while the view is visible. The refresh button requests a new report immediately. Cluster commands use the same permissions over HTTP and gRPC. Users in `multi_tenant` mode without administrator rights see their own jobs and account settings.
+
+| View | What to check |
+| --- | --- |
+| Capacity | Physical server IDs, agents, GPU load, available memory, worker slots, queued jobs and estimated throughput |
+| Placement | Cached models by device, CPU offloads, reservations and recorded scheduler decisions. **Explain** shows the final selection reason, requested and effective strategies, timing estimates and sampled device exclusions |
+| Cost & usage | Hourly rates, UTC usage by team, project or model, cost per 1,000 successful jobs, budget limits and alerts |
+| SLO | Measured and target latency percentiles, throughput and errors, remaining error budget, queue limits, deadlines, cost limits and predicted risks |
+| Forecast | Arrivals per 30-second interval with gaps for missing observations, confidence, scheduled demand and per-horizon forecast errors. **Partial schedule** flags an incomplete count |
+| Infrastructure | Providers, managed resources, operating state, planned changes and operation history |
+
+**Window** checks an SLO over the latest five minutes, up to 1,024 samples per rule on each agent. It shows **Insufficient data** below 20 samples. **Compliance** counts individual attempts that met the per-job limits. A window can breach its minimum throughput even with 100% individual compliance.
+
+A dash means a reading is unavailable. Latency percentiles without observations and ratios without a denominator are absent from Prometheus. A measured zero is displayed as zero. The dashboard distinguishes identically named teams, users and projects by tenant. It hides incomplete rental totals when a device has no configured rate. Potential hourly savings sum the rates of idle GPUs with valid telemetry. Actual savings depend on whether the provider stops billing. **Preview changes** always requests a dry run. Draining a device and editing the placement policy require explicit confirmation. A queued command can take time to reach the agent.
+
+## Verify two existing physical hosts
+
+The [opt-in integration test](../tests/test_cluster_hosts.py) runs two small `echo` jobs on an existing service. It never starts servers or provisions cloud resources. Use two physical hosts with different hostnames, hardware GPU UUIDs and operator-assigned `SERVER_ID` values. Keep at least one worker ready per host. Use the same Redis namespace everywhere and restrict each test queue to its own host.
+
+| Setting | First host | Second host |
+| --- | --- | --- |
+| `SERVER_ID` | `rack-a` | `rack-b` |
+| `AGENT_ID` | `agent-a` | `agent-b` |
+| `QUEUES` | `["probe-a"]` | `["probe-b"]` |
+
+Provide `GPU_UTILIZER_TEST_CLUSTER_ADMIN_KEY` via your environment or a secret manager. For a separate submitting identity, also set `GPU_UTILIZER_TEST_CLUSTER_JOB_KEY`. It needs submit, read and cancel scopes and access to both queues, handler `echo` and model `echo`. For multiple projects select one with `GPU_UTILIZER_TEST_CLUSTER_PROJECT`. If you omit the job key the administrator must also have permission to submit.
+
+```powershell
+$env:GPU_UTILIZER_TEST_CLUSTER_URL = 'https://gpu.example.org'
+$env:GPU_UTILIZER_TEST_CLUSTER_SERVERS = '{"rack-a":"probe-a","rack-b":"probe-b"}'
+python -m pytest -q -s tests/test_cluster_hosts.py -k two_physical_servers
+```
+
+The check rejects ambiguous routes, duplicate hostnames and shared GPU IDs. It matches each returned nonce, job ID and worker ID to the live inventory, then prints the two execution records. The overall timeout is 60 seconds. The client attempts to cancel unfinished probes and each job carries its own deadline. This checks routing and worker execution. The operator is responsible for physical host identity. The echo handler runs on CPU and yields no GPU performance measurement.
 
 ## Testing the dashboard
 

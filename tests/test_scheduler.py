@@ -11,9 +11,9 @@ import fakeredis
 import pytest
 
 from gpu_utilizer.config.settings import get_settings
-from gpu_utilizer.core.admission import choose_worker
+from gpu_utilizer.core.admission import BatchLimits, choose_worker, compatible
 from gpu_utilizer.core.queue_manager import QueueManager
-from gpu_utilizer.core.scheduler import GPUScheduler
+from gpu_utilizer.core.scheduler import GPUScheduler, _Scan
 from gpu_utilizer.models.task import GPUTask, JobResult, JobStatus, Priority
 from gpu_utilizer.models.worker import WorkerStatus
 from gpu_utilizer.workers.gpu_worker import GPUWorker
@@ -74,6 +74,179 @@ async def result(q, job_id, timeout=10):
     return await asyncio.wait_for(poll(), timeout)
 
 
+@pytest.mark.parametrize("shared", [False, True])
+async def test_batch_isolation_requires_handler_opt_in(shared):
+    """Untrusted task metadata must never enable cross-user batching."""
+    q = make_queue()
+    sched = GPUScheduler(q, max_workers=1, auto_scaling=False)
+    jobs = []
+    for users in (0, 1, 4, 16):
+        for i in range(16):
+            request = task(
+                "schedule.shared" if shared else "schedule.quick",
+                memory_estimate=32,
+                user_id=str(i % users) if users else None,
+                batch_key=str(users),
+                tags={"batch_across_users": "true"},
+            )
+            size = 16 if shared else 16 // max(users, 1)
+            expected = [request.user_id, i, size] if shared else i
+            jobs.append((await q.submit_task(request, i), expected, size))
+    await sched.start()
+    try:
+        for jid, value, size in jobs:
+            output = await result(q, jid)
+            assert output.result_data == value, output.error_message
+            assert output.batch_size == size
+        assert (await sched.get_system_status()).metrics["batches"] == (
+            4 if shared else 22
+        )
+    finally:
+        await sched.stop()
+
+
+async def test_gpu_concurrency_one_allows_a_full_batch():
+    """The actual spawned worker advertises its limit independently of the caller."""
+    q = make_queue()
+    jobs = [
+        await q.submit_task(task("schedule.serial", memory_estimate=32), i)
+        for i in range(16)
+    ]
+    sched = GPUScheduler(q, max_workers=1, auto_scaling=False)
+    await sched.start()
+    try:
+        for i, jid in enumerate(jobs):
+            out = await result(q, jid)
+            assert out.result_data == [16, i], out.error_message
+            assert out.batch_size == 16
+        assert (await sched.get_system_status()).metrics["batches"] == 1
+    finally:
+        await sched.stop()
+
+
+@pytest.mark.parametrize(
+    ("policy", "groups"), [("user", 4), ("project", 3), ("team", 2), ("shared", 1)]
+)
+def test_owner_policy_is_independent_of_computation_and_job_limits(policy, groups):
+    from gpu_utilizer.core.admission import batch_groups
+
+    rows = [
+        (str(i), task("schedule.shared", team_id=t, project_id=p, user_id=u))
+        for i, (t, p, u) in enumerate(
+            [("a", "x", "1"), ("a", "x", "2"), ("a", "y", "3"), ("b", "x", "4")]
+        )
+    ]
+    policy_map = {"schedule.shared": policy}
+    assert (
+        len(batch_groups(rows, set(policy_map), {}, time.time(), policy_map)) == groups
+    )
+    a = rows[0][1]
+    assert not compatible(
+        a, a.model_copy(update={"tags": {"shape": "large"}}), isolation=policy
+    )
+    assert not compatible(
+        a, a.model_copy(update={"max_inflight_jobs": 1}), isolation=policy
+    )
+    assert not compatible(task(user_id="a"), task(user_id="b"), isolation="team")
+
+
+async def test_shared_batch_honors_each_users_quota_and_routes_results():
+    """Only one job per user can be claimed, even when both fit in one batch."""
+    q = make_queue()
+    q.limits["user"] = 1
+    sched = GPUScheduler(q, max_workers=1, auto_scaling=False, scheduling_policy="sjf")
+    jobs = []
+    for i, user in enumerate(("a", "a", "b", "b")):
+        request = task(
+            "schedule.shared",
+            user_id=user,
+            team_id="t",
+            project_id="p",
+            memory_estimate=32,
+        )
+        jobs.append((await q.submit_task(request, i), [user, i, 2]))
+    await sched.start()
+    try:
+        for jid, expected in jobs:
+            output = await result(q, jid)
+            assert output.result_data == expected
+            assert output.batch_size == 2
+        assert (await sched.get_system_status()).metrics["batches"] == 2
+    finally:
+        await sched.stop()
+
+
+async def test_shared_batch_does_not_forward_another_users_exception():
+    q = make_queue()
+    sched = GPUScheduler(q, max_workers=1, auto_scaling=False)
+    jobs = [
+        await q.submit_task(task("schedule.shared", user_id=user, max_retries=0), value)
+        for user, value in (("a", "fail"), ("b", "private"))
+    ]
+    await sched.start()
+    try:
+        for jid in jobs:
+            output = await result(q, jid)
+            assert output.status == JobStatus.FAILED
+            assert output.error_message == "Shared batch execution failed"
+    finally:
+        await sched.stop()
+
+
+def test_shared_batch_preserves_execution_and_isolation_boundaries():
+    a = task("schedule.shared", user_id="a", team_id="t", project_id="p")
+    b = a.model_copy(update={"user_id": "b"})
+    assert not compatible(a, b)
+    assert compatible(a, b, isolation="project")
+    for change in (
+        {"team_id": "other"},
+        {"project_id": "other"},
+        {"project_id": None},
+        {"tags": {"shape": "4x4"}},
+        {"tags": {"precision": "bf16"}},
+        {"tags": {"dtype": "int8"}},
+        {"model": "other"},
+        {"version": "2"},
+        {"data_format": "numpy"},
+        {"batch_key": "wide"},
+        {"queue": "other"},
+        {"allow_batching": False},
+        {"resumable": True},
+        {"resume_state": {}},
+    ):
+        other = b.model_copy(update=change)
+        assert not compatible(a, other, isolation="project")
+        assert not compatible(other, a, isolation="project")
+    limits = BatchLimits()
+    limits.reduce(0, a, 8)
+    assert limits.get(0, b) == 4
+    assert limits.get(0, b.model_copy(update={"max_batch_size": 2})) == 2
+    assert limits.get(0, b.model_copy(update={"version": "2"})) == b.max_batch_size
+
+
+def test_disagreement_between_workers_keeps_batches_isolated():
+    pool = WorkerPool([0], max_workers=2)
+    for wid in ("old", "new"):
+        worker = GPUWorker(wid, [0], pool.context_manager)
+        worker.status = WorkerStatus.IDLE
+        worker.task_process.handlers = ["schedule.shared"]
+        worker.task_process.options = {"schedule.shared": {"max_batch_size": 16}}
+        pool.workers[wid] = worker
+    worker = pool.workers["new"]
+    cfg = worker.task_process.options["schedule.shared"]
+    items = [(user, task("schedule.shared", user_id=user), None) for user in ("a", "b")]
+    cfg["batch_isolation"] = "true"
+    with pytest.raises(ValueError, match="Incompatible batch"):
+        worker._validate_batch(items)
+    cfg["batch_isolation"] = "project"
+    worker._validate_batch(items)
+    assert _Scan.for_pool(pool).policies["schedule.shared"] == "user"
+    pool.workers["old"].task_process.options.clear()
+    assert _Scan.for_pool(pool).policies["schedule.shared"] == "user"
+    del pool.workers["old"]
+    assert _Scan.for_pool(pool).policies["schedule.shared"] == "project"
+
+
 async def test_dispatch_batch_cancel_backfill_and_heartbeat():
     """Exercise batch execution alongside cancellation and lease renewal."""
     q = make_queue()
@@ -88,7 +261,12 @@ async def test_dispatch_batch_cancel_backfill_and_heartbeat():
     try:
         pool = sched.worker_pool
         assert pool is not None
-        await wait_for(lambda: jobs[0] in sched.running_jobs)
+        # Test in-flight cancellation after input indices have been fixed.
+        await wait_for(
+            lambda: (
+                jobs[0] in sched.running_jobs and sched.running_jobs[jobs[0]].executing
+            )
+        )
         assert await sched.cancel_job(jobs[1])
         output = [await result(q, j) for j in jobs]
         assert output[1].status == JobStatus.CANCELLED
@@ -411,6 +589,32 @@ async def test_due_work_while_busy_invalidates_prefetch_without_starving_executi
         await q.disconnect()
 
 
+async def test_device_replaced_during_claim_returns_job_without_execution(monkeypatch):
+    """Changing the UUID at the leased index must stop the scheduler."""
+    q = make_queue()
+    scheduler = GPUScheduler(q, max_workers=1, auto_scaling=False)
+    await scheduler.start()
+    original = q.claim_tasks
+
+    async def swap(*args, **kwargs):
+        records = await original(*args, **kwargs)
+        worker = next(iter(scheduler._pool.workers.values()))
+        worker.gpu_info[0].device_uuid = "GPU-swapped"
+        return records
+
+    monkeypatch.setattr(q, "claim_tasks", swap)
+    try:
+        job = await q.submit_task(task(), 42)
+        await asyncio.wait_for(scheduler.lost_ownership.wait(), 4)
+        await wait_for(lambda: not q._held)
+        assert not await q.get_result(job)
+        assert await q.pending_count() == 1
+        assert not scheduler.metrics.counters["scheduled"]
+    finally:
+        await scheduler.stop()
+        await q.disconnect()
+
+
 async def test_replaced_device_lease_stops_dispatch_without_releasing_new_owner():
     """Stop dispatch on lease loss without deleting the new owner's lease."""
     q = make_queue()
@@ -512,7 +716,8 @@ async def test_proactive_warmup_and_restored_profile_across_agents():
         await scheduler.stop()
         await after.start()
         assert after.snapshot()["metrics"]["scheduling"]["restored_profiles"] >= 2
-        execution_ms = after.predictor.predict(0, upcoming, 1).execution_ms
+        fresh = upcoming.model_copy(update={"user_id": "unseen", "team_id": "other"})
+        execution_ms = after.predictor.predict(0, fresh, 1).execution_ms
         assert execution_ms is not None and execution_ms > 0
     finally:
         await scheduler.stop()
@@ -634,8 +839,10 @@ def _simulate_startup(monkeypatch, pool):
     return requests, launches, cold
 
 
-async def _fill_pages(q, batch_size):
-    for _ in range(3 if batch_size == 4 else 1):
+async def _fill_pages(q, batch_size, pages):
+    # Keep enough work for a fourth replica to amortize the 250 ms cold load
+    # even at 790 jobs/s. Short tails are tested separately.
+    for _ in range(pages):
         jobs = [
             (task(queue="images", memory_estimate=32, max_batch_size=batch_size), i)
             for i in range(256)
@@ -645,10 +852,11 @@ async def _fill_pages(q, batch_size):
 
 
 @pytest.mark.parametrize(
-    ("batch_size", "page_size", "queues"), [(4, 4, ["images"]), (1, 64, None)]
+    ("batch_size", "page_size", "queues", "pages"),
+    [(4, 4, ["images"], 3), (1, 64, None, 2), (1, 64, None, 1)],
 )
 async def test_production_autoscale_full_pages_and_nonblocking_replica_starts(
-    monkeypatch, batch_size, page_size, queues
+    monkeypatch, batch_size, page_size, queues, pages
 ):
     """Use the production scheduler loop and pool. Only the device and clock are synthetic."""
     q = make_queue()
@@ -665,7 +873,7 @@ async def test_production_autoscale_full_pages_and_nonblocking_replica_starts(
     monkeypatch.setattr("gpu_utilizer.core.scheduler._PAGE", page_size)
     requests, launches, cold = _simulate_startup(monkeypatch, pool)
     widths = []
-    await _fill_pages(q, batch_size)
+    await _fill_pages(q, batch_size, pages)
     rates = {1: 368, 2: 571, 3: 790, 4: 721}
     old_completions = 0
     try:
@@ -704,6 +912,13 @@ async def test_production_autoscale_full_pages_and_nonblocking_replica_starts(
                 ]
             )
             await run
+        if pages == 1:
+            assert widths == [1, 2, 3]
+            assert old_completions == 8
+            probe = scheduler.tuning_snapshot(0, 0)["probe"]
+            assert probe["decision"] == "cold_start"
+            assert probe["backlog_ms"] < probe["warmup_ms"]
+            return
         assert widths == [1, 2, 3, 4, 3]
         assert old_completions == 12
         tuner = scheduler._tuning[0]
@@ -715,4 +930,41 @@ async def test_production_autoscale_full_pages_and_nonblocking_replica_starts(
         for gate in launches:
             gate.set()
         await scheduler.stop(grace=0)
+        await q.disconnect()
+
+
+async def test_reordered_shared_worker_results_cannot_cross_users(monkeypatch):
+    q = make_queue()
+    sched = GPUScheduler(q, max_workers=1, auto_scaling=False)
+    ids = [
+        await q.submit_task(
+            task(
+                "schedule.shared", user_id=u, team_id="t", project_id="p", max_retries=0
+            ),
+            i,
+        )
+        for i, u in enumerate(("a", "b"))
+    ]
+
+    async def reversed_results(self, wid, items, **kwargs):
+        return [
+            JobResult(
+                job_id=jid,
+                task_id=t.task_id,
+                status=JobStatus.COMPLETED,
+                result_data=data,
+            )
+            for jid, t, data in reversed(items)
+        ]
+
+    monkeypatch.setattr(WorkerPool, "execute_reserved", reversed_results)
+    await sched.start()
+    try:
+        for jid in ids:
+            output = await result(q, jid)
+            assert output.status == JobStatus.FAILED
+            assert output.result_data is None
+            assert output.error_code == "WORKER_ERROR"
+    finally:
+        await sched.stop()
         await q.disconnect()

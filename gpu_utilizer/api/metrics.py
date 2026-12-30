@@ -1,5 +1,7 @@
 """Prometheus text exposition from a single scheduler snapshot."""
 
+from collections import Counter
+
 from ..models.task import SystemStatus
 
 
@@ -29,8 +31,24 @@ def prometheus(status: SystemStatus) -> str:
         "error_rate",
     ):
         sample(key, getattr(status, key))
-    for gpu in status.gpus:
-        labels = {"agent_id": gpu.agent_id or "local", "gpu_id": gpu.gpu_id}
+    metrics = status.metrics
+    # Default agent IDs change on restart. Use a physical device identity or
+    # the server-local index, and suppress ambiguous series on old snapshots.
+    servers = metrics.get("server_ids", {})
+    identities = [
+        (
+            gpu.device_uuid,
+            None if gpu.device_uuid else servers.get(gpu.agent_id),
+            gpu.gpu_id,
+        )
+        for gpu in status.gpus
+    ]
+    identity_counts = Counter(identities)
+    for gpu, identity in zip(status.gpus, identities, strict=True):
+        if identity_counts[identity] > 1:
+            continue
+        uuid, server, index = identity
+        labels = {"device_uuid": uuid or "", "server_id": server or "", "gpu_id": index}
         sample("telemetry_available", gpu.telemetry_available, **labels)
         sample(
             "utilization_available",
@@ -54,7 +72,10 @@ def prometheus(status: SystemStatus) -> str:
             "failed_count",
         ):
             sample("queue_" + key, getattr(counts, key), priority=priority)
-    metrics = status.metrics
+    for metric, value in metrics.get("cluster", {}).items():
+        sample("cluster_" + metric, value)
+    # A reservation lives for exactly one claimed attempt's lease.
+    sample("cluster_reservation_expirations", metrics.get("lost_leases"))
     for key in (
         "agent_count",
         "model_cache_hits",
@@ -80,6 +101,7 @@ def prometheus(status: SystemStatus) -> str:
         "lost_leases",
         "retries",
         "cpu_prepare_seconds",
+        "cpu_decode_seconds",
         "cpu_finalize_seconds",
         "transfer_seconds",
         "redis_seconds",
@@ -97,16 +119,22 @@ def prometheus(status: SystemStatus) -> str:
         sample(key, metrics.get(key))
     for key in ("priced_devices", "unpriced_devices", "usd_per_completed_job"):
         sample(key, metrics.get("cost", {}).get(key))
-    for agent_id, forecast in metrics.get("prediction", {}).items():
-        for key in (
-            "profiles",
-            "trained_profiles",
-            "observations",
-            "time_predictions",
-            "memory_predictions",
-            "cost_placements",
-        ):
-            sample("prediction_" + key, forecast.get(key), agent_id=agent_id)
+    reports = metrics.get("prediction", {}).values()
+    for key in (
+        "profiles",
+        "trained_profiles",
+        "observations",
+        "time_predictions",
+        "memory_predictions",
+        "cost_placements",
+    ):
+        measurements = [
+            report[key]
+            for report in reports
+            if isinstance(report.get(key), (int, float))
+        ]
+        if measurements:
+            sample("prediction_" + key, sum(measurements))
     for key in ("queue_latency_ms", "latency_ms"):
         for bucket in ("p50", "p95", "p99"):
             sample(key, metrics.get(key, {}).get(bucket), quantile="0." + bucket[1:])

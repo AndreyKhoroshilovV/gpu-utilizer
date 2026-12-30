@@ -149,6 +149,27 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Merge short PyTorch kernel traces from all workers",
     )
+    p.add_argument(
+        "--prepare-workers",
+        type=int,
+        choices=range(1, 17),
+        default=1,
+        help="CPU input threads per built-in worker",
+    )
+    p.add_argument(
+        "--prefetch",
+        type=int,
+        choices=range(5),
+        default=1,
+        help="Upcoming CPU microbatches to stage per dispatch",
+    )
+    p.add_argument(
+        "--microbatch-size",
+        type=int,
+        choices=range(1, 17),
+        default=8,
+        help="Inputs per built-in forward call",
+    )
     p.add_argument("--gpu", type=int, default=0)
     p.add_argument("--workers", type=int, default=1)
     p.add_argument(
@@ -191,6 +212,12 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
         p.error("--cuda-trace requires a fixed stream with built-in models")
     if args.cpu_threads is not None and args.cpu_threads < 1:
         p.error("--cpu-threads must be positive")
+    if (args.mix or args.handler_module or args.scenario == "faults") and (
+        args.prepare_workers,
+        args.prefetch,
+        args.microbatch_size,
+    ) != (1, 1, 8):
+        p.error("Preparation options require the built-in inference handlers")
     if args.profile and args.scenario == "faults":
         p.error("--profile requires a workload with completed batches")
     if args.adaptive and (args.scenario not in ("burst", "stream") or args.workers < 2):
@@ -362,9 +389,15 @@ class ObservedQueue(TimedQueue):
         *,
         attempt: str | None = None,
         error_code: str | None = None,
+        result: JobResult | None = None,
     ) -> bool:
         scheduled = await super().fail_task(
-            job_id, error_message, retry, attempt=attempt, error_code=error_code
+            job_id,
+            error_message,
+            retry,
+            attempt=attempt,
+            error_code=error_code,
+            result=result,
         )
         if not scheduled:
             signal = self.committed(job_id)
@@ -561,15 +594,22 @@ async def sample_gpu(device: int, stats: Stats) -> None:
 
 
 async def monitor(
-    q: QueueManager, stats: Stats, pool: WorkerPool, scheduler: GPUScheduler
+    q: QueueManager,
+    stats: Stats,
+    pool: WorkerPool,
+    scheduler: GPUScheduler,
+    stopped: asyncio.Event,
 ) -> None:
     """Record queue depth and worker decisions while the producer runs."""
     next_report = 0.0
     next_print = 60.0
     previous = None
-    while True:
+    while not stopped.is_set():
         now = time.perf_counter() - stats.start
         ready = await q.pending_count()
+        # A Redis operation may consume cancellation while finishing a read.
+        if stopped.is_set():
+            return
         stats.queue_peak = max(stats.queue_peak, ready)
         device = pool.gpu_ids[0]
         decision = None
@@ -610,7 +650,8 @@ async def exercise(
     args = work.args
     stream = args.scenario == "stream"
     stats = Stats()
-    watch = asyncio.create_task(monitor(q, stats, pool, scheduler))
+    stopped = asyncio.Event()
+    watch = asyncio.create_task(monitor(q, stats, pool, scheduler, stopped))
     readings = asyncio.create_task(sample_gpu(args.gpu, stats))
     window = asyncio.Semaphore(args.window if stream else 128)
     i = 0
@@ -636,13 +677,15 @@ async def exercise(
                         break
                 group.create_task(page(q, work, stats, i, size, window))
                 i += size
+        elapsed = time.perf_counter() - stats.start
     finally:
+        stopped.set()
         watch.cancel()
         readings.cancel()
         for task in (watch, readings):
             with suppress(asyncio.CancelledError):
                 await task
-    return stats.summary(time.perf_counter() - stats.start), stats
+    return stats.summary(elapsed), stats
 
 
 async def faults(server: PrivateRedis, q: QueueManager, token: str) -> dict:
@@ -806,6 +849,9 @@ async def run(args: argparse.Namespace, root: Path, server: PrivateRedis) -> dic
                 for i in range(len(args.model)):
                     check(await worker.execute_task(*work.job(i)))
             report.update(
+                prepare_workers=args.prepare_workers,
+                prefetch=args.prefetch,
+                microbatch_size=args.microbatch_size,
                 torch=version("torch"),
                 gpu=pool.gpu_info()[args.gpu].name,
                 inputs={
@@ -870,11 +916,17 @@ async def benchmark(args: argparse.Namespace) -> dict:
             for key in (
                 TRACE_DIR,
                 "GPU_LOAD_FAULT_TOKEN",
+                "GPU_LOAD_PREPARE_WORKERS",
+                "GPU_LOAD_PREFETCH",
+                "GPU_LOAD_MICROBATCH_SIZE",
                 "GPU_BENCH_WEIGHTS",
                 "GPU_BENCH_MODEL_DIRS",
             )
         }
         try:
+            os.environ["GPU_LOAD_PREPARE_WORKERS"] = str(args.prepare_workers)
+            os.environ["GPU_LOAD_PREFETCH"] = str(args.prefetch)
+            os.environ["GPU_LOAD_MICROBATCH_SIZE"] = str(args.microbatch_size)
             os.environ["GPU_BENCH_WEIGHTS"] = str(args.weights.resolve())
             if args.mix:
                 os.environ["GPU_BENCH_MODEL_DIRS"] = json.dumps(

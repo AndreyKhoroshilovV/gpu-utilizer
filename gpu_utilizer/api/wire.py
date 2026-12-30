@@ -9,6 +9,7 @@ from ..models.task import GPUTask, JobResult
 from .v1 import jobs_pb2 as pb
 
 MESSAGE_BYTES = 16 * 1024 * 1024
+RESULT_PAGE_LIMIT = "Result page exceeds the gRPC message limit"
 CHUNK_BYTES = 256 * 1024
 OPTIONS = (
     ("grpc.max_send_message_length", MESSAGE_BYTES),

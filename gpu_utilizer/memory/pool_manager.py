@@ -145,7 +145,9 @@ class MemoryPoolManager:
 
             logger.info("Memory Pool Manager started successfully")
 
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
+            self.is_running = False
+            await self._cleanup_pools()
             logger.error("Failed to start memory pool manager: %s", e)
             raise
 

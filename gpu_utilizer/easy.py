@@ -25,7 +25,7 @@ from typing import (
 from urllib.parse import urlsplit
 
 from .api.client import GPUUtilizer, HandlerSubmission, Job, JobGroup
-from .handlers import RegisteredHandler, TaskContext, gpu_task
+from .handlers import BatchIsolation, RegisteredHandler, TaskContext, gpu_task
 from .input_shapes import remote_batch_key
 from .models.task import Priority
 
@@ -144,7 +144,21 @@ class _GPU:
         model: str | None = None,
         loader: Callable[[], Any] | None = None,
         batch_size: Limit = None,
+        batch_across_users: bool = False,
+        batch_isolation: BatchIsolation = "user",
         concurrency: Limit = "auto",
+        max_concurrent_batches: int | None = None,
+        max_inflight_jobs: int | None = None,
+        service_class: str | None = None,
+        scheduling: str | None = None,
+        preemption_policy: str | None = None,
+        target_p50_ms: float | None = None,
+        target_p95_ms: float | None = None,
+        target_p99_ms: float | None = None,
+        max_queue_ms: float | None = None,
+        minimum_throughput: float | None = None,
+        maximum_error_rate: float | None = None,
+        maximum_cost_per_job: float | None = None,
         memory: int | str | None = "auto",
         priority: Priority | int | str = Priority.INTERACTIVE,
         queue: str | None = None,
@@ -162,7 +176,21 @@ class _GPU:
         model: str | None = None,
         loader: Callable[[], Any] | None = None,
         batch_size: Limit = None,
+        batch_across_users: bool = False,
+        batch_isolation: BatchIsolation = "user",
         concurrency: Limit = "auto",
+        max_concurrent_batches: int | None = None,
+        max_inflight_jobs: int | None = None,
+        service_class: str | None = None,
+        scheduling: str | None = None,
+        preemption_policy: str | None = None,
+        target_p50_ms: float | None = None,
+        target_p95_ms: float | None = None,
+        target_p99_ms: float | None = None,
+        max_queue_ms: float | None = None,
+        minimum_throughput: float | None = None,
+        maximum_error_rate: float | None = None,
+        maximum_cost_per_job: float | None = None,
         memory: int | str | None = "auto",
         priority: Priority | int | str = Priority.INTERACTIVE,
         queue: str | None = None,
@@ -173,14 +201,20 @@ class _GPU:
         """Register fn(value) or fn(model, value) with a lazy loader().
 
         An explicit batch_size, including 1, passes a list to the function.
-        Return one output for each input in order. A direct Python call keeps
-        the original signature and bypasses submission and model loading.
+        An integer concurrency limits concurrent batches. max_inflight_jobs
+        independently limits their total input count. Remote workers use
+        batch_isolation to group owners. Return one output per input in order.
+        A direct Python call keeps the original signature and bypasses submission
+        and model loading.
         """
-        if loader is not None and (
-            not callable(loader) or inspect.iscoroutinefunction(loader)
-        ):
-            raise TypeError("loader must be a synchronous callable with no arguments")
         if loader is not None:
+            if not callable(loader) or any(
+                inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn)
+                for fn in (loader, type(loader).__call__)
+            ):
+                raise TypeError(
+                    "loader must be a synchronous callable with no arguments"
+                )
             try:
                 inspect.signature(loader).bind()
             except ValueError:
@@ -202,7 +236,21 @@ class _GPU:
                 name or _handler_name(func),
                 model=model,
                 batch_size=batch_size,
+                batch_across_users=batch_across_users,
+                batch_isolation=batch_isolation,
                 concurrency=concurrency,
+                max_concurrent_batches=max_concurrent_batches,
+                max_inflight_jobs=max_inflight_jobs,
+                service_class=service_class,
+                scheduling=scheduling,
+                preemption_policy=preemption_policy,
+                target_p50_ms=target_p50_ms,
+                target_p95_ms=target_p95_ms,
+                target_p99_ms=target_p99_ms,
+                max_queue_ms=max_queue_ms,
+                minimum_throughput=minimum_throughput,
+                maximum_error_rate=maximum_error_rate,
+                maximum_cost_per_job=maximum_cost_per_job,
                 memory=_memory_mb(memory),
                 priority=priority,
                 queue=queue,

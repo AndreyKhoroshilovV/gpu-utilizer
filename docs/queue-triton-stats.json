@@ -1,0 +1,79 @@
+{
+  "model_stats": [
+    {
+      "name": "resnet18",
+      "version": "1",
+      "last_inference": 1798473007673,
+      "inference_count": 512,
+      "execution_count": 288,
+      "inference_stats": {
+        "success": {
+          "count": 288,
+          "ns": 4659280512
+        },
+        "fail": {
+          "count": 0,
+          "ns": 0
+        },
+        "queue": {
+          "count": 288,
+          "ns": 23650262
+        },
+        "compute_input": {
+          "count": 288,
+          "ns": 38841585
+        },
+        "compute_infer": {
+          "count": 288,
+          "ns": 4525211884
+        },
+        "compute_output": {
+          "count": 288,
+          "ns": 70059876
+        },
+        "cache_hit": {
+          "count": 0,
+          "ns": 0
+        },
+        "cache_miss": {
+          "count": 0,
+          "ns": 0
+        }
+      },
+      "response_stats": {},
+      "batch_stats": [
+        {
+          "batch_size": 1,
+          "compute_input": {
+            "count": 256,
+            "ns": 21483285
+          },
+          "compute_infer": {
+            "count": 256,
+            "ns": 3666207550
+          },
+          "compute_output": {
+            "count": 256,
+            "ns": 55704792
+          }
+        },
+        {
+          "batch_size": 8,
+          "compute_input": {
+            "count": 32,
+            "ns": 17358300
+          },
+          "compute_infer": {
+            "count": 32,
+            "ns": 859004334
+          },
+          "compute_output": {
+            "count": 32,
+            "ns": 14355084
+          }
+        }
+      ],
+      "memory_usage": []
+    }
+  ]
+}

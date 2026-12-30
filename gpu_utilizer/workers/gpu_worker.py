@@ -10,11 +10,18 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ..config.settings import get_settings
-from ..handlers import resolve_handler_name
+from ..handlers import batch_isolation_for, batch_owner, resolve_handler_name
 from ..models.task import GPUTask, JobResult, JobStatus
-from ..models.worker import GPUInfo, WorkerInfo, WorkerStatus
+from ..models.worker import (
+    GPUInfo,
+    WorkerInfo,
+    WorkerPhase,
+    WorkerStatus,
+    reclaimable_model_mb,
+)
 from ..utils.devices import MigIdentity, mig_handles, mig_selector
 from ..utils.gpu_utils import gpu_core_count
+from ..utils.logging_utils import error_message
 from .context_manager import CUDAContextManager
 from .task_process import (
     TaskExecutionError,
@@ -94,15 +101,21 @@ class GPUWorker:
         # Background tasks
         self.is_running = False
         self.heartbeat_task: Optional[asyncio.Task] = None
+        self._lifecycle = asyncio.Lock()
 
         # One event loop owns the parent-side state
         self._profiles: dict[tuple, dict[str, float]] = {}
         self._counters: Counter[str] = Counter()
+        self._first_load_ms = 0.0
+        self._first_batch: tuple[tuple, float] | None = None
         self._models: list[dict[str, Any]] = []
+        self._recent_models: deque[tuple[str, str, str, str]] = deque(maxlen=16)
+        self._history_start: float | None = None
         self._model_events: deque[dict[str, Any]] = deque(maxlen=256)
         self._pinned_pool_mb = 0.0
         self._process_peak_mb = 0
         self._cancelled = False
+        self._running_batch: asyncio.Task[list[tuple[Any, ...]]] | None = None
         self.last_heartbeat = datetime.now(timezone.utc)
 
         # Initialize GPU info
@@ -285,6 +298,15 @@ class GPUWorker:
 
     async def start(self) -> None:
         """Start the worker."""
+        async with self._lifecycle:
+            try:
+                await self._start()
+            except BaseException:
+                # The child may already own VRAM before is_running becomes true.
+                await self.task_process.stop()
+                raise
+
+    async def _start(self) -> None:
         if self.is_running:
             logger.warning("Worker %s is already running", self.worker_id)
             return
@@ -297,15 +319,8 @@ class GPUWorker:
         self._models = self.task_process.initial_models
         self._record_events()
         if self._models or self.mig_uuid:
-            try:
-                self.gpu_info = await asyncio.to_thread(self._get_gpu_info)
-            except BaseException:
-                # The child is alive but is_running is not set until startup
-                # succeeds. Cancelling a scale-up must still release its VRAM.
-                await self.task_process.stop()
-                raise
+            self.gpu_info = await asyncio.to_thread(self._get_gpu_info)
         if self.mig_uuid and not self.gpu_info:
-            await self.task_process.stop()
             raise RuntimeError(f"MIG device {self.mig_uuid} unavailable during startup")
 
         self.is_running = True
@@ -319,6 +334,10 @@ class GPUWorker:
 
     async def stop(self) -> None:
         """Stop the worker."""
+        async with self._lifecycle:
+            await self._stop()
+
+    async def _stop(self) -> None:
         if not self.is_running:
             return
 
@@ -331,16 +350,25 @@ class GPUWorker:
         if self.current_task:
             logger.warning("Cancelling current task during worker shutdown")
 
-        # Stop background tasks
-        if self.heartbeat_task:
-            self.heartbeat_task.cancel()
+        try:
+            if self.heartbeat_task:
+                self.heartbeat_task.cancel()
+                (outcome,) = await asyncio.gather(
+                    self.heartbeat_task, return_exceptions=True
+                )
+                if isinstance(outcome, Exception):
+                    logger.warning(
+                        "Worker %s heartbeat failed: %s", self.worker_id, outcome
+                    )
+        finally:
+            # Even a failed heartbeat or cancelled scale-down must reap the child.
+            self.heartbeat_task = None
             try:
-                await self.heartbeat_task
-            except asyncio.CancelledError:
-                pass
-
-        await self.task_process.stop()
-        self._models = []
+                await self.task_process.stop()
+            finally:
+                # A final reply can refresh residency during the grace period.
+                self._models = []
+                self._pinned_pool_mb = self._process_peak_mb = 0
 
         logger.info("GPU worker %s stopped", self.worker_id)
 
@@ -348,13 +376,62 @@ class GPUWorker:
         """Look up the options advertised by this child process."""
         config = self.task_process.options.get(resolve_handler_name(task), {})
         size = self.task_process.model_sizes.get(task.model, 0)
+        # A handler can declare weights only when calling ctx.model(). Its
+        # cached CPU copy still needs that much VRAM on the next restore.
+        for model in self._models:
+            if model.get("on_cpu") and self._matches(model, task):
+                size = max(size, model.get("memory_mb") or 0)
+                break
         if size > (config.get("model_memory_mb") or 0):
             return {**config, "model_memory_mb": size}
         return config
 
+    async def replace_cpu_threads(self, threads: int) -> None:
+        """Replace an exclusively reserved, drained process before claiming work."""
+        async with self._lifecycle:
+            await self._replace_cpu_threads(threads)
+
+    async def _replace_cpu_threads(self, threads: int) -> None:
+        if self.status != WorkerStatus.IDLE or self.current_task is not None:
+            raise RuntimeError("CPU retuning requires an idle worker")
+        child = self.task_process
+        previous = child.runtime_config.get("worker_cpu_threads")
+        if previous == threads:
+            return
+        self.status = WorkerStatus.STARTING
+        try:
+            await child.stop()
+            self._models = []
+            self._pinned_pool_mb = 0.0
+            child.runtime_config["worker_cpu_threads"] = threads
+            child.restarts += 1
+            try:
+                await child.start()
+            except BaseException:
+                child.runtime_config["worker_cpu_threads"] = previous
+                raise
+            self._models = child.initial_models
+            self._record_events()
+        finally:
+            self.status = (
+                WorkerStatus.IDLE if self.is_running else WorkerStatus.STOPPING
+            )
+
     def can_batch(self, task: GPUTask) -> bool:
         """Check whether the requested handler accepts a batch."""
         return int(self.handler_config(task).get("max_batch_size", 1)) > 1
+
+    @property
+    def phase(self) -> WorkerPhase:
+        """Report confirmed execution resources independently of admission status."""
+        child = self.task_process
+        if child.started_at is None or not child.is_alive():
+            return WorkerPhase.COLD
+        if self.current_task is not None:
+            return WorkerPhase.ACTIVE
+        if any(not model["on_cpu"] for model in self._models):
+            return WorkerPhase.WARM
+        return WorkerPhase.CUDA_READY if child.cuda_ready else WorkerPhase.INITIALIZED
 
     @property
     def resident_models(self) -> set[str]:
@@ -373,6 +450,79 @@ class GPUWorker:
         """Check for an exact resident model variant."""
         return any(self._matches(m, task) and not m["on_cpu"] for m in self._models)
 
+    def model_share(self, task: GPUTask) -> float:
+        """Fraction of recent cached batches using this variant in this child."""
+        if (
+            not self._recent_models
+            or self._history_start != self.task_process.started_at
+        ):
+            return 0.0
+        key = (resolve_handler_name(task), task.model, task.version, task.precision)
+        return self._recent_models.count(key) / len(self._recent_models)
+
+    def model_size_mb(self, task: GPUTask) -> int:
+        """Include weights known only to a registered loader or a CPU mirror."""
+        return max(
+            task.model_memory_mb, self.handler_config(task).get("model_memory_mb") or 0
+        )
+
+    def would_displace(
+        self, incoming: GPUTask, resident: GPUTask | None = None
+    ) -> bool:
+        """Check whether incoming weights force a specific or any model out."""
+        budget = self.task_process.model_budget_mb
+        if not budget or self.streams_weights(incoming):
+            return False
+        size = self.model_size_mb(incoming)
+        return any(
+            not m["on_cpu"]
+            and not m["pinned"]
+            and (resident is None or self._matches(m, resident))
+            and not self._matches(m, incoming)
+            and size + m["memory_mb"] - m.get("cuda_graph_mb", 0) > budget
+            for m in self._models
+        )
+
+    def streams_model(self, task: GPUTask) -> bool:
+        """A prepared CPU-backed stream needs a window on every forward."""
+        return any(
+            self._matches(m, task) and m.get("streaming") is not None
+            for m in self._models
+        )
+
+    def streams_weights(self, task: GPUTask) -> bool:
+        """Include registered streaming loaders before their first forward."""
+        return task.model in self.task_process.model_windows or self.streams_model(task)
+
+    def has_cpu_model(self, task: GPUTask) -> bool:
+        """Check for an exact host-resident variant that can be restored."""
+        return any(self._matches(m, task) and m["on_cpu"] for m in self._models)
+
+    def preloads(self, task: GPUTask) -> bool:
+        """Check whether process startup includes the requested GPU variant."""
+        return any(
+            self._matches(m, task) and not m["on_cpu"]
+            for m in self.task_process.initial_models
+        )
+
+    def warmup_ms(self, task: GPUTask) -> float:
+        """Estimate lazy initialization even for direct calls outside the queue."""
+        if not task.requires_model_cache or self.preloads(task):
+            return 0.0
+        # The first loader can initialize CUDA and import an entire framework.
+        # Its time already includes loading that model, so avoid adding it twice.
+        load = max(
+            (
+                float(m.get("load_ms") or 0)
+                for m in self._models
+                if self._matches(m, task)
+            ),
+            default=0.0,
+        )
+        return (
+            load if self.task_process.preload_count else max(self._first_load_ms, load)
+        )
+
     def preload_mb(self, task: GPUTask) -> int:
         """Weights for a cold replica including its full startup set."""
         requested = max(
@@ -389,27 +539,76 @@ class GPUWorker:
                     total += size
         return total + requested
 
+    def cache_shortfall_mb(self, task: GPUTask, *, cold: bool = False) -> int:
+        """Check the child's model budget independently of free device VRAM."""
+        child = self.task_process
+        if not child.model_budget_mb:
+            return 0
+        config = child.options.get(resolve_handler_name(task), {})
+        incoming = max(
+            child.model_sizes.get(task.model, 0),
+            task.model_memory_mb or config.get("model_memory_mb") or 0,
+        )
+        # A replacement process starts with its preload list. It does not
+        # inherit pinned models or CPU mirrors from the old process.
+        pinned = 0
+        for model in child.initial_models if cold else self._models:
+            if self._matches(model, task):
+                if not model.get("on_cpu"):
+                    return 0
+                incoming = max(incoming, int(model.get("memory_mb") or 0))
+            elif model.get("pinned") and not model.get("on_cpu"):
+                pinned += int(model["memory_mb"]) - reclaimable_model_mb(model)
+        return max(0, pinned + incoming - child.model_budget_mb)
+
     def reclaimable_mb(self, task: GPUTask) -> int:
         """Estimate memory that can be freed without displacing protected weights."""
         return sum(
-            int(m["memory_mb"])
+            reclaimable_model_mb(m, protect=self._matches(m, task))
             for m in self._models
-            if not m["pinned"] and not m["on_cpu"] and not self._matches(m, task)
         )
 
-    async def make_room(self, task: GPUTask, required_mb: int) -> int:
+    async def make_room(
+        self,
+        task: GPUTask,
+        required_mb: int,
+        *,
+        preferred: list[tuple[str, str, str]] | None = None,
+    ) -> int:
         """Ask the child process to free memory before the next dispatch."""
+        protect = (task.model, task.version, task.precision)
         try:
+            if not preferred:
+                return await self.task_process.make_room(required_mb, protect)
             return await self.task_process.make_room(
-                required_mb, (task.model, task.version, task.tags.get("precision", ""))
+                required_mb, protect, preferred=preferred
             )
         finally:
             self._collect_meta()
             self.gpu_info = self._get_gpu_info()
 
+    async def release_model(self, key: tuple[str, str, str]) -> int:
+        """Release one replica on a worker reserved exclusively by its pool."""
+        if self.status != WorkerStatus.IDLE or self.current_task is not None:
+            return 0
+        if not self.is_running or not self.task_process.is_alive():
+            return 0
+        if not any(
+            (m["name"], m["version"], m.get("precision", "")) == key
+            and not m["on_cpu"]
+            and not m["pinned"]
+            for m in self._models
+        ):
+            return 0
+        self.status = WorkerStatus.BUSY
+        try:
+            return await self.task_process.release_model(key)
+        finally:
+            self._finish_maintenance()
+
     async def warmup(self, task: GPUTask) -> bool:
         """Preload a registered model on an idle process."""
-        if self.has_model(task):
+        if self.has_model(task) and self.task_process.is_alive():
             return True
         if self.status != WorkerStatus.IDLE or (self.mig_uuid and not self.gpu_info):
             return False
@@ -417,37 +616,60 @@ class GPUWorker:
         try:
             return await self.task_process.warmup(task.model_dump(mode="json"))
         finally:
-            self.status = (
-                WorkerStatus.IDLE if self.is_running else WorkerStatus.STOPPING
-            )
-            self._collect_meta()
-            self.gpu_info = self._get_gpu_info()
+            self._finish_maintenance()
+
+    async def initialize_cuda(self) -> bool:
+        """Prepare CUDA on an exclusively reserved worker without loading a model."""
+        if self.status != WorkerStatus.IDLE or self.current_task is not None:
+            return False
+        if not self.is_running or (self.mig_uuid and not self.gpu_info):
+            return False
+        self.status = WorkerStatus.BUSY
+        try:
+            return await self.task_process.initialize_cuda()
+        finally:
+            self._finish_maintenance()
+
+    async def cool_down(self) -> int:
+        """Release idle models and report declared MiB removed from the device."""
+        if self.status != WorkerStatus.IDLE or self.current_task is not None:
+            return 0
+        if not self.is_running or not self.task_process.is_alive():
+            return 0
+        if not any(
+            not m["on_cpu"] and (not m["pinned"] or m.get("cuda_graph_mb"))
+            for m in self._models
+        ):
+            return 0
+        self.status = WorkerStatus.BUSY
+        try:
+            return await self.task_process.cool_down()
+        finally:
+            self._finish_maintenance()
+
+    def _finish_maintenance(self) -> None:
+        self.status = WorkerStatus.IDLE if self.is_running else WorkerStatus.STOPPING
+        self._collect_meta()
+        self.gpu_info = self._get_gpu_info()
+        self.last_heartbeat = datetime.now(timezone.utc)
 
     def request_yield(self) -> None:
         """Signal the handler to yield at its next safe checkpoint."""
         self.task_process.request_yield()
 
     async def cancel(self) -> None:
-        """Forward a cancellation request to the active process."""
-        if self.current_task:
+        """Cancel this dispatch, including startup before a replacement has a PID."""
+        batch = self._running_batch
+        if batch is not None and not self._cancelled:
             self._cancelled = True
-            await asyncio.to_thread(self.task_process.kill)
+            batch.cancel()
+            await asyncio.wait([batch])
 
     @staticmethod
     def _profile_key(task: GPUTask, n: int) -> tuple:
-        return (
-            resolve_handler_name(task),
-            task.model,
-            task.version,
-            task.framework,
-            task.batch_key,
-            task.data_format,
-            task.tags.get("shape"),
-            task.tags.get("dtype"),
-            task.tags.get("precision"),
-            task.batch_size,
-            n,
-        )
+        from ..core.prediction import workload_key
+
+        return workload_key(task) + (n,)
 
     def profile(self, task: GPUTask, batch_size: int = 1) -> dict[str, float]:
         """Read execution measurements for a workload."""
@@ -481,7 +703,12 @@ class GPUWorker:
 
     def _collect_meta(self) -> None:
         meta = self.task_process.meta
+        if not meta and self.task_process.is_alive():
+            # A request can fail to serialize before the child sees it.
+            return
         self._models = meta.get("models", [])
+        if not self._counters["model_loads"] and meta.get("model_loads"):
+            self._first_load_ms = float(meta.get("model_load_ms") or 0)
         self._record_events()
         if not meta:
             self._pinned_pool_mb = 0
@@ -495,6 +722,7 @@ class GPUWorker:
             "model_cache_hits",
             "model_loads",
             "model_load_ms",
+            "model_restore_ms",
             "model_evictions",
             "model_offloads",
             "model_restores",
@@ -505,6 +733,7 @@ class GPUWorker:
             "cuda_graph_replays",
             "cuda_graph_fallbacks",
             "cpu_prepare_seconds",
+            "cpu_decode_seconds",
             "cpu_finalize_seconds",
             "transfer_seconds",
             "pinned_pool_hits",
@@ -522,7 +751,27 @@ class GPUWorker:
         self._counters["batch_items"] += n
         if not ok:
             return
+        if self._history_start != self.task_process.started_at:
+            self._recent_models.clear()
+            self._history_start = self.task_process.started_at
+        if task.requires_model_cache and self.has_model(task):
+            self._recent_models.append(
+                (resolve_handler_name(task), task.model, task.version, task.precision)
+            )
         key = self._profile_key(task, n)
+        # Lazy imports can happen in prepare(), before the model loader runs.
+        # Compare like-for-like batches to exclude ordinary inference time.
+        if self._counters["batches"] == 1 and meta.get("model_loads"):
+            self._first_batch = (key, duration)
+        elif (
+            self._first_batch
+            and self._first_batch[0] == key
+            and not meta.get("model_loads")
+        ):
+            self._first_load_ms = max(
+                self._first_load_ms, 1000 * (self._first_batch[1] - duration)
+            )
+            self._first_batch = None
         if key not in self._profiles and len(self._profiles) >= 128:
             self._profiles.pop(next(iter(self._profiles)))
         record = self._profiles.setdefault(key, {})
@@ -557,13 +806,11 @@ class GPUWorker:
         if len(items) > 1:
             from ..core.admission import compatible
 
-            if (
-                not self.can_batch(task)
-                or not task.allow_batching
-                or len(items)
-                > min(task.max_batch_size, self.handler_config(task)["max_batch_size"])
-                or not all(compatible(task, t) for _, t, _ in items)
-            ):
+            cfg = self.handler_config(task)
+            policy = batch_isolation_for(cfg)
+            if len(items) > min(
+                task.max_batch_size, cfg.get("max_batch_size", 1)
+            ) or not all(compatible(task, t, isolation=policy) for _, t, _ in items):
                 raise ValueError("Incompatible batch")
         if self.status != WorkerStatus.IDLE:
             raise RuntimeError(f"Worker {self.worker_id} is not idle")
@@ -585,15 +832,29 @@ class GPUWorker:
         self.current_task_started = start
         error_code = message = None
         values: list[tuple[Any, ...]] = [()] * len(items)
+        self.task_process.meta = {}
         try:
-            values = await self.task_process.run_batch(
-                resolve_handler_name(task),
-                [(jid, t.model_dump(mode="json"), data) for jid, t, data in items],
-                min(t.timeout for _, t, _ in items),
+            self._running_batch = asyncio.create_task(
+                self.task_process.run_batch(
+                    resolve_handler_name(task),
+                    [(jid, t.model_dump(mode="json"), data) for jid, t, data in items],
+                    min(t.timeout for _, t, _ in items),
+                )
             )
+            values = await self._running_batch
+        except asyncio.CancelledError:
+            caller = asyncio.current_task()
+            if not self._cancelled or (caller is not None and caller.cancelling()):
+                # The child may have returned a new snapshot while a progress
+                # write was pending. Only a terminated child has lost its cache.
+                self._collect_meta()
+                raise
         # Convert failures across the process boundary to per-job error codes.
         except Exception as exc:
-            message = str(exc)
+            # A single exception may contain a different caller's input.
+            owner = batch_owner(task, "user")
+            mixed = any(batch_owner(t, "user") != owner for _, t, _ in items)
+            message = "Shared batch execution failed" if mixed else error_message(exc)
             error_code = {
                 TaskTimeout: "TIMEOUT",
                 WorkerProcessDied: "WORKER_CRASHED",
@@ -601,9 +862,15 @@ class GPUWorker:
             }.get(type(exc), "EXECUTION_ERROR")
             if self.task_process.meta.get("oom_count"):
                 error_code = "GPU_OOM"
-            if isinstance(exc, TaskExecutionError):
+            # Child tracebacks can include raw inputs, including in single-item jobs.
+            if (
+                isinstance(exc, TaskExecutionError)
+                and not mixed
+                and task.tenant_id is None
+            ):
                 logger.debug("%s", exc.child_traceback)
         finally:
+            self._running_batch = None
             self.context_switches = self.task_process.restarts
             self.status = (
                 WorkerStatus.IDLE if self.is_running else WorkerStatus.STOPPING
@@ -645,6 +912,13 @@ class GPUWorker:
                     started_at=datetime.fromtimestamp(start, timezone.utc),
                     completed_at=datetime.now(timezone.utc),
                     execution_time=duration,
+                    gpu_seconds=meta.get("gpu_seconds"),
+                    cpu_seconds=meta.get("cpu_seconds"),
+                    ram_mb=meta.get("ram_mb"),
+                    cpu_prepare_seconds=meta.get("cpu_prepare_seconds"),
+                    transfer_seconds=meta.get("transfer_seconds"),
+                    energy_joules=meta.get("energy_joules"),
+                    cpu_finalize_seconds=meta.get("cpu_finalize_seconds"),
                     **fields,
                     batch_size=len(items),
                     peak_memory_mb=meta.get("peak_memory_mb"),
@@ -655,6 +929,7 @@ class GPUWorker:
                         else None
                     ),
                     model_load_time=meta.get("model_load_ms", 0) / 1000,
+                    model_restore_time=meta.get("model_restore_ms", 0) / 1000,
                 )
             )
         return output
@@ -681,6 +956,7 @@ class GPUWorker:
             hostname=os.getenv("HOSTNAME", "localhost"),
             pid=self.task_process.pid or os.getpid(),
             status=self.status,
+            phase=self.phase,
             started_at=datetime.fromtimestamp(self.start_time, timezone.utc),
             last_heartbeat=self.last_heartbeat,
             gpu_ids=self.gpu_ids,

@@ -19,19 +19,26 @@ def _number(value: object, name: str, *, positive: bool = False) -> float:
 def recommend(
     report: dict[str, Any],
     *,
-    jobs: int,
-    hourly_rate: float,
+    jobs: object,
+    hourly_rate: object,
     warm: bool = False,
-    max_vram_mib: int | None = None,
-    max_p95_ms: float | None = None,
+    max_vram_mib: object = None,
+    max_p95_ms: object = None,
 ) -> dict[str, Any]:
     """Estimate at measured throughput. Do not mix GPU models or different reports."""
-    _number(jobs, "jobs", positive=True)
-    _number(hourly_rate, "hourly rate")
-    if max_p95_ms is not None:
-        _number(max_p95_ms, "P95 limit", positive=True)
-    if max_vram_mib is not None:
-        _number(max_vram_mib, "VRAM limit", positive=True)
+    # Keep raw inputs boxed until validated. Native argument conversion can
+    # otherwise turn True into 1 or 1.0 before _number sees the original type.
+    if not isinstance(jobs, int) or isinstance(jobs, bool) or jobs <= 0:
+        raise ValueError("Invalid jobs in capacity estimate")
+    rate = _number(hourly_rate, "hourly rate")
+    latency = (
+        None if max_p95_ms is None else _number(max_p95_ms, "P95 limit", positive=True)
+    )
+    memory = (
+        None
+        if max_vram_mib is None
+        else _number(max_vram_mib, "VRAM limit", positive=True)
+    )
     if not isinstance(report, dict) or not isinstance(report.get("results"), list):
         raise ValueError("Expected a scripts.gpu_benchmark report")
     groups: dict[tuple[str, bool], list[dict]] = defaultdict(list)
@@ -59,9 +66,9 @@ def recommend(
             if None in peaks
             else max(_number(p, "device_used_peak_mib") for p in peaks)
         )
-        if max_vram_mib is not None and (peak is None or peak > max_vram_mib):
+        if memory is not None and (peak is None or peak > memory):
             continue
-        if max_p95_ms is not None and p95 > max_p95_ms:
+        if latency is not None and p95 > latency:
             continue
         seconds = jobs / speed + (0 if warm else startup)
         candidates.append(
@@ -79,7 +86,7 @@ def recommend(
                 "measured_p95_ms": p95,
                 "peak_mib": peak,
                 "estimated_seconds": seconds,
-                "estimated_usd": seconds * hourly_rate / 3600,
+                "estimated_usd": seconds * rate / 3600,
             }
         )
     if not candidates:
@@ -89,7 +96,7 @@ def recommend(
         "gpu": report.get("gpu"),
         "models": report.get("models"),
         "jobs": jobs,
-        "hourly_rate_usd": hourly_rate,
+        "hourly_rate_usd": rate,
         "includes_warmup": not warm,
         "recommended": candidates[0],
         "alternatives": candidates[1:],

@@ -1,0 +1,17 @@
+{
+  "mode": "auto",
+  "strategy": "balanced",
+  "slo": {
+    "queue:vision": {
+      "target_p95_ms": 500,
+      "max_queue_ms": 150,
+      "scheduling": "latency",
+      "overload": "best_effort"
+    },
+    "team:analytics": {
+      "scheduling": "cost",
+      "maximum_error_rate": 0.02,
+      "preemption_policy": "cooperative"
+    }
+  }
+}

@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
 
 from .access_keys import AccessKeyLimit, KeyRequest
 from .auth import AccessControl
+from .cluster import decode_payload
 from .permissions import (
     ADMIN,
     CANCEL,
@@ -24,6 +26,7 @@ from .permissions import (
     Principal,
     requires,
 )
+from .tenancy import Forbidden, NotFound
 
 _WEB = Path(__file__).resolve().parents[1] / "web" / "templates"
 
@@ -93,11 +96,11 @@ class ProtectedRoute(APIRoute):
                         raise HTTPException(403, f"Missing permission: {scope}")
                     request.state.principal = user
                     request.state.can_admin = user.allows(ADMIN)
-                if request.method == "POST" and self.path in {
-                    "/jobs",
-                    "/jobs/batch",
-                    "/results",
-                }:
+                    request.state.access = service.tenancy.access(user)
+                if request.method == "POST" and (
+                    self.path in {"/jobs", "/jobs/batch", "/results"}
+                    or self.path.startswith("/cluster/")
+                ):
                     if (
                         not service.is_running
                         or not service.scheduler
@@ -111,7 +114,19 @@ class ProtectedRoute(APIRoute):
                             raise HTTPException(413, "Request too large")
                         body.extend(chunk)
                     request._body = bytes(body)
+                    if self.path.startswith("/cluster/"):
+                        try:
+                            request._json = decode_payload(request._body)
+                        except ValueError as exc:
+                            raise HTTPException(400, str(exc)) from None
                 response = await handler(request)
+            except RequestValidationError as exc:
+                if not self.path.startswith("/cluster/"):
+                    raise
+                # Preserve the cluster API's 400 contract without echoing input.
+                issue = exc.errors()[0]
+                field = ".".join(map(str, issue["loc"]))
+                raise HTTPException(400, f"{field}: {issue['msg']}") from None
             except InvalidCredential:
                 if self.path == "/":
                     return RedirectResponse(
@@ -122,6 +137,10 @@ class ProtectedRoute(APIRoute):
                 ) from None
             except AuthUnavailable:
                 raise HTTPException(503, "Authentication unavailable") from None
+            except Forbidden as exc:
+                raise HTTPException(403, str(exc)) from None
+            except NotFound as exc:
+                raise HTTPException(404, str(exc)) from None
             response.headers["Cache-Control"] = "no-store"
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Content-Type-Options"] = "nosniff"
@@ -141,6 +160,7 @@ async def _login(
 ) -> None:
     if not user.allows(READ):
         raise HTTPException(403, "Dashboard access requires jobs:read")
+    auth.service.tenancy.access(user)
     name = _cookie(request, "session")
     await auth.logout(request.cookies.get(name, ""))
     token, ttl = await auth.login(user)
@@ -171,14 +191,20 @@ def register_auth(api: FastAPI, auth: AccessControl) -> None:
     @requires(READ)
     async def whoami(request: Request) -> dict:
         user: Principal = request.state.principal
+        access = request.state.access
+        bound = access.binding is not None
         return {
             "subject": user.subject,
             "method": user.method,
             "scopes": sorted(user.scopes),
             "can_admin": user.allows(ADMIN),
-            "can_submit": user.allows(SUBMIT),
+            "can_submit": user.allows(SUBMIT) and (not access.strict or bound),
             "can_cancel": user.allows(CANCEL),
             "can_manage_keys": user.allows(ADMIN) and not cfg.allow_unauthenticated,
+            "can_view_cluster": user.allows(ADMIN) and not cfg.allow_unauthenticated,
+            "can_use_groups": not access.strict or bound,
+            "tenant_mode": cfg.tenant_mode,
+            "project_ids": access.binding.project_ids if bound else [],
         }
 
     @api.post("/auth/session", include_in_schema=False)

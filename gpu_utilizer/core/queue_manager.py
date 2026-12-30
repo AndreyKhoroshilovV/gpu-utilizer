@@ -11,22 +11,57 @@ import hashlib
 import json
 import logging
 import math
+import sys
 import time
 import uuid
+from asyncio import current_task
+from itertools import chain
 from typing import Any, AsyncGenerator, Callable, Iterable, Optional, Sequence, cast
 
 import msgpack
 from redis import asyncio as redis_async
 from redis.exceptions import NoScriptError, RedisError
 
+from ..handlers import resolve_handler_name
+from ..models.json_values import normalize_keys as _normalize_result_keys
 from ..models.task import GPUTask, JobResult, JobStatus, Priority, QueueStats
+from ..utils.cleanup import finish_cleanup
 from . import queue_scripts as lua
+from .accounting import Accounting, measurement, placement_data, scope_key
 
 logger = logging.getLogger(__name__)
+
+# Bound work on the Redis event loop even for a very wide dispatch.
+_CLAIM_CHUNK = 64
+_OWNER = ("tenant_id", "user_id", "team_id", "project_id")
+
+
+def _check_cancelled(previous: int = 0) -> None:
+    # On Python 3.11 an I/O future completing in the same event-loop turn
+    # can win over wait_for's cancellation. Never start another blocking read.
+    task = current_task()
+    if task and task.cancelling() > previous:
+        raise asyncio.CancelledError
+
+
+def _group_key(group_id: str, owner: dict) -> str:
+    if owner.get("tenant_id") is None:
+        return json.dumps(group_id)
+    return json.dumps([*(owner.get(key) for key in _OWNER), group_id])
 
 
 class IdempotencyConflict(ValueError):
     """The same scoped key was already used for a different request."""
+
+
+class QueueCapacityError(RuntimeError):
+    """Admission is temporarily blocked by a queue limit or pending-job budget."""
+
+    def __init__(self, priority: Priority, *, budget: bool = False):
+        self.detail = (
+            "Queued job budget reached" if budget else "Queue capacity reached"
+        )
+        super().__init__(self.detail if budget else f"Queue {priority} is full")
 
 
 # Each Redis script is registered once per connection for the queue API.
@@ -54,6 +89,10 @@ class QueueManager:
         webhook_urls: list[str] | None = None,
         result_ttl: int = 86400,
         namespace: str = "gpu_utilizer:v2",
+        accounting_enabled: bool = False,
+        accounting_retention_days: int = 90,
+        cost_allocation: str = "proportional_to_items",
+        budgets: list[dict[str, Any]] | None = None,
     ):
         if (
             min(
@@ -88,14 +127,24 @@ class QueueManager:
         self.handler_limits = handler_limits or {}
         self.limits = {"user": user_limit, "project": project_limit, "team": team_limit}
         self.queue_prefix = namespace
+        self.accounting = Accounting(
+            self,
+            enabled=accounting_enabled,
+            retention_days=accounting_retention_days,
+            cost_allocation=cost_allocation,
+            budgets=budgets or [],
+        )
         self.result_prefix = f"{self.queue_prefix}:result"
         self.stats_prefix = f"{self.queue_prefix}:stats"
         self.priority_queues = {p: f"{self.queue_prefix}:p{p.value}" for p in Priority}
         self.dlq_key = f"{self.queue_prefix}:dead"
         self.running_key = f"{self.queue_prefix}:running"
         self.processing_key = f"{self.queue_prefix}:processing"
+        self._lifecycle = asyncio.Lock()
         self._redis: Optional[redis_async.Redis] = None
         self._held: dict[str, str] = {}
+        self._dispatches: dict[str, str] = {}
+        self._metered: set[str] = set()
         self._queue_times: dict[str, float] = {}
         self._lease_task: asyncio.Task | None = None
         self._listener: asyncio.Task | None = None
@@ -104,6 +153,7 @@ class QueueManager:
         self._state_waiters: dict[str, set[Callable[[str], None]]] = {}
         self.wake_version = 0
         self.next_due: float | None = None
+        self.on_deferred_expiry: Callable[[GPUTask], None] | None = None
         self._schedule_version = -1
         self._notified_due_version = -1
 
@@ -118,42 +168,31 @@ class QueueManager:
 
     def _register_scripts(self) -> None:
         register = self.db.register_script
+        self.accounting.register(lua.HEARTBEAT, lua.RECONCILE)
         self._submit = register(lua.SUBMIT)
         self._submit_batch = register(lua.SUBMIT_BATCH)
         self._ready_results = register(lua.READY_RESULTS)
         self._peek = register(lua.PEEK)
+        self._clear_snapshot = register(lua.CLEAR_SNAPSHOT)
         self._claim = register(lua.CLAIM)
         self._renew = register(lua.RENEW)
         self._transition = register(lua.TRANSITION)
         self._expired = register(
             lua.BASE
             + """
-            return redis.call('ZRANGEBYSCORE',q..':processing','-inf',now,'LIMIT',0,ARGV[1])
+            return {redis.call('ZRANGEBYSCORE',q..':processing','-inf',now,'LIMIT',0,ARGV[1]),
+                    redis.call('EXISTS',q..':account:repairs')}
         """
         )
-        self._cancel_periodic = register(
-            lua.BASE
-            + """
-            local schedule = q..':schedule:'..ARGV[1]
-            local dedup = redis.call('HGET',schedule,'dedup')
-            if dedup and redis.call('GET',dedup)==ARGV[1] then redis.call('DEL',dedup) end
-            local k = job(ARGV[1])
-            if redis.call('HEXISTS',k,'completed_at')==1 then
-                local ttl = redis.call('HGET',k,'ttl')
-                if redis.call('HEXISTS',k,'in_dlq')==0 then redis.call('EXPIRE',k,ttl) end
-                redis.call('EXPIRE',k..':history',ttl)
-                redis.call('EXPIRE',q..':result:'..ARGV[1],ttl)
-            end
-            redis.call('DEL',schedule)
-            return redis.call('ZREM', q..':periodic', ARGV[1])
-        """
-        )
+        self._cancel_periodic = register(lua.CANCEL_SCHEDULE)
         self._schedule_due = register(lua.BASE + lua.DUE + "return next_due()")
         self._progress = register(
             lua.BASE
+            + lua.OWNERSHIP
             + """
             local k = job(ARGV[1])
-            if redis.call('HGET',k,'status')~='running' or redis.call('HGET',k,'attempt')~=ARGV[2]
+            local held = redis.call('HMGET', k, 'status', 'attempt', 'gpu_lock', 'gpu_owner')
+            if held[1]~='running' or held[2]~=ARGV[2] or not owns_device(held[3],held[4])
                or tonumber(redis.call('ZSCORE',q..':processing',ARGV[1]) or 0)<=now then return 0 end
             redis.call('HSET',k,'progress',ARGV[3],'updated_at',now)
             notify('progress:'..ARGV[1])
@@ -163,6 +202,10 @@ class QueueManager:
 
     async def connect(self) -> None:
         """Connect to Redis, load scripts and subscribe to queue notifications."""
+        async with self._lifecycle:
+            await self._connect()
+
+    async def _connect(self) -> None:
         if self._redis is not None:
             return
         self._redis = redis_async.from_url(
@@ -174,6 +217,7 @@ class QueueManager:
         try:
             await self._redis.ping()
             self._register_scripts()
+            await self.accounting.setup()
             await self.reap_expired()
             self._lease_task = asyncio.create_task(self._lease_loop())
             self._listener = asyncio.create_task(self._listen())
@@ -183,25 +227,38 @@ class QueueManager:
                     "Redis startup failed. Check REDIS_URL, Lua permissions and "
                     "connectivity with 'gpu-util doctor'."
                 )
-            await self.disconnect()
+            await self._disconnect()
             raise
 
     async def disconnect(self) -> None:
         """Unacknowledged jobs keep their leases for recovery by another agent."""
+        async with self._lifecycle:
+            await self._disconnect()
+
+    async def _disconnect(self) -> None:
         tasks = [t for t in (self._lease_task, self._listener) if t]
         for task in tasks:
             task.cancel()
+        # A caller may stop waiting, but it must not expose a half-closed
+        # connection to the next connect() or leave its lease renewer alive.
+        await finish_cleanup(asyncio.create_task(self._close(tasks)))
+
+    async def _close(self, tasks: list[asyncio.Task]) -> None:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._lease_task = self._listener = None
         self._held.clear()
+        self._dispatches.clear()
+        self._metered.clear()
         self._queue_times.clear()
         self.next_due = None
         self._schedule_version = -1
         self._notified_due_version = -1
         if self._redis is not None:
-            await self._redis.aclose()
-            self._redis = None
+            try:
+                await self._redis.aclose()
+            finally:
+                self._redis = None
 
     @property
     def db(self) -> redis_async.Redis:
@@ -238,7 +295,9 @@ class QueueManager:
             try:
                 async with self.db.pubsub() as channel:
                     await channel.subscribe(f"{self.queue_prefix}:wake")
+                    _check_cancelled()
                     async for msg in channel.listen():
+                        _check_cancelled()
                         if msg["type"] == "message":
                             if msg["data"] == b"work":
                                 self.wake_version += 1
@@ -252,6 +311,7 @@ class QueueManager:
                                     waiter(jid)
                             self.wake()
             except (RedisError, OSError, ValueError, RuntimeError):
+                _check_cancelled()
                 logger.warning("Redis work notifications disconnected", exc_info=True)
                 await asyncio.sleep(1)
 
@@ -284,14 +344,12 @@ class QueueManager:
         self._wakeup.clear()
 
     def _task_limits(self, task: GPUTask, handler: str) -> dict[str, int]:
-        caps = [
-            c for c in (task.concurrency_limit, self.handler_limits.get(handler)) if c
-        ]
+        caps = [c for c in (task.inflight_limit, self.handler_limits.get(handler)) if c]
         result = {f"handler:{handler}": min(caps) if caps else 0}
         for name, cap in self.limits.items():
             ident = getattr(task, f"{name}_id")
             if cap and ident:
-                result[f"{name}:{ident}"] = cap
+                result[scope_key(name, ident, task.tenant_id)] = cap
         return result
 
     async def submit_task(self, task: GPUTask, input_data: Any = None) -> str:
@@ -327,11 +385,13 @@ class QueueManager:
             )
         # Defaults may be TaskType members, validated inputs are plain strings.
         task_type = getattr(task.task_type, "value", task.task_type)
-        handler = task.handler or task_type
+        handler = resolve_handler_name(task)
+        tenant = task.tenant_id
         fields = {
             "priority": str(int(task.priority)),
             "task_id": task.task_id,
             "model": task.model,
+            "version": task.version,
             "task_type": task_type,
             "handler": handler,
             "queue": task.queue,
@@ -346,6 +406,29 @@ class QueueManager:
             "dlq_limit": self.dead_letter_queue_size,
             "limits": self._task_limits(task, handler),
         }
+        if "opentelemetry.trace" in sys.modules:
+            from .tracing import current_parent
+
+            if parent := current_parent():
+                fields["traceparent"] = parent
+        if task.deadline is not None:
+            fields["deadline"] = task.deadline.timestamp()
+        if task.resume_state is not None and task.progress is not None:
+            if not 0 <= task.progress <= 1:
+                raise ValueError("Progress must be in [0, 1]")
+            fields["checkpoint_progress"] = task.progress
+        if task.user_id is not None:
+            fields["user_id"] = task.user_id
+        if task.team_id is not None:
+            fields["team_id"] = task.team_id
+        if task.project_id is not None:
+            fields["project_id"] = task.project_id
+        if tenant is not None:
+            fields["tenant_id"] = tenant
+            owner = {key: getattr(task, key) for key in _OWNER}
+            fields["owner"] = json.dumps(list(owner.values()))
+        if task.max_concurrent_batches is not None:
+            fields["batch_cap"] = task.max_concurrent_batches
         if task.callback_url:
             fields["callback_url"] = task.callback_url
         if task.input_url and task.input_url.startswith("artifact://"):
@@ -360,6 +443,8 @@ class QueueManager:
             stable = {
                 k: v for k, v in raw_task.items() if k not in {"task_id", "created_at"}
             }
+            if tenant is None:
+                stable.pop("tenant_id", None)
             signature = hashlib.sha256(json.dumps(stable, sort_keys=True).encode())
             value = self._deserialize(packed_input)
             try:
@@ -371,6 +456,7 @@ class QueueManager:
             fields["fingerprint"] = signature.hexdigest()
             fields["dedup"] = json.dumps(
                 [
+                    *([tenant] if tenant is not None else []),
                     task.team_id,
                     task.project_id,
                     task.user_id,
@@ -380,6 +466,8 @@ class QueueManager:
             )
         if task.group_id:
             fields["group"] = json.dumps(task.group_id)
+            if tenant is not None:
+                fields["group_key"] = _group_key(task.group_id, owner)
         if task.repeat_every:
             fields["interval"] = task.repeat_every
         if periodic:
@@ -399,6 +487,7 @@ class QueueManager:
         """Submit an ordered page and report any partially accepted prefix."""
         if not 1 <= len(jobs) <= 256:
             raise ValueError("Expected 1 to 256 jobs")
+        await self.accounting.setup()
         args = [
             field
             for task, data in jobs
@@ -413,6 +502,8 @@ class QueueManager:
                 return ids, "Idempotency key already used with a different request"
             if reply == b"full":
                 return ids, "Queue capacity reached"
+            if reply == b"budget":
+                return ids, "Queued job budget reached"
             if reply == b"missing":
                 return ids, "Unknown job dependency"
             ids.append(reply.decode())
@@ -426,6 +517,7 @@ class QueueManager:
         periodic: str | None = None,
         replay: str | None = None,
     ) -> str | None:
+        await self.accounting.setup()
         args = self._submission_args(
             task, packed_input, periodic=periodic, replay=replay
         )
@@ -438,10 +530,10 @@ class QueueManager:
             raise IdempotencyConflict(
                 "Idempotency key already used with a different request"
             )
-        if value == b"full":
+        if value in (b"full", b"budget"):
             if periodic:
                 return None
-            raise RuntimeError(f"Queue {task.priority} is full")
+            raise QueueCapacityError(task.priority, budget=value == b"budget")
         if value == b"missing":
             raise ValueError("Unknown job dependency")
         if value is None:
@@ -455,6 +547,8 @@ class QueueManager:
     def _fresh_task(raw: bytes | str) -> GPUTask:
         """Replay the work, without copying scheduling or idempotency state."""
         data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("Invalid stored task")
         for key in (
             "created_at",
             "task_id",
@@ -469,17 +563,32 @@ class QueueManager:
         return GPUTask(**data)
 
     async def _repeat(self, schedule_id: str) -> bool:
-        raw_task, packed_input = await self.db.hmget(
-            f"{self.queue_prefix}:schedule:{schedule_id}", "task", "input"
+        raw_task, packed_input, interval = await self.db.hmget(
+            f"{self.queue_prefix}:schedule:{schedule_id}", "task", "input", "interval"
         )
-        if raw_task is None or not isinstance(packed_input, bytes):
-            return False
-        # Conflate missed intervals into one occurrence.
-        return bool(
-            await self._submit_task(
-                self._fresh_task(raw_task), packed_input, periodic=schedule_id
+        try:
+            seconds = float(interval or 0)
+            if (
+                raw_task is None
+                or not isinstance(packed_input, bytes)
+                or not math.isfinite(seconds)
+                or seconds <= 0
+            ):
+                raise ValueError("Invalid schedule template")
+            # Conflate missed intervals into one occurrence.
+            return bool(
+                await self._submit_task(
+                    self._fresh_task(raw_task), packed_input, periodic=schedule_id
+                )
             )
-        )
+        except (ValueError, TypeError, OverflowError):
+            # One bad template or a change in submission limits must not
+            # prevent agents from consuming every other job in the queue.
+            if await self._cancel_periodic(
+                keys=[self.queue_prefix], args=[schedule_id, "invalid"]
+            ):
+                logger.warning("Cannot enqueue invalid schedule %s", schedule_id)
+            return False
 
     async def cancel_schedule(self, job_id: str) -> bool:
         """Stop future occurrences. Cancel a currently running job separately."""
@@ -487,22 +596,43 @@ class QueueManager:
             await self._cancel_periodic(keys=[self.queue_prefix], args=[job_id])
         )
 
+    def _record_expirations(self, missed: list[bytes]) -> None:
+        # Only the agent that committed the terminal transition gets these
+        # descriptors. A later peek (including a periodic refresh) sees none.
+        if self.on_deferred_expiry is None:
+            return
+        for raw in missed:
+            try:
+                task = GPUTask.model_validate_json(raw)
+            except (TypeError, ValueError):
+                logger.warning("Cannot record deadline for an unreadable job")
+                continue
+            self.on_deferred_expiry(task)
+
     async def _snapshot(
         self, priorities: Iterable[Priority], limit: int, offset: int = 0
-    ) -> tuple[int, list[tuple[bytes, bytes]]]:
+    ) -> tuple[int, list[tuple[bytes, bytes, bytes, bytes, bytes]]]:
         args = [limit, offset, *(Priority(p).value for p in priorities)]
         # next_due shares the scheduler's monotonic clock. Measure the actual
         # Redis calls separately, including the refresh after a periodic enqueue.
         commands = [([self.queue_prefix], args)]
         version, started = self.wake_version, time.monotonic()
-        count, rows, due, next_due = (await self._run_batch(self._peek, commands))[0]
+        count, rows, due, next_due, missed = (
+            await self._run_batch(self._peek, commands)
+        )[0]
+        if missed:
+            self._record_expirations(missed)
         created = False
         for schedule_id in due:
             if await self._repeat(schedule_id.decode()):
                 created = True
         if created:
             version, started = self.wake_version, time.monotonic()
-            count, rows, _, next_due = (await self._run_batch(self._peek, commands))[0]
+            count, rows, _, next_due, missed = (
+                await self._run_batch(self._peek, commands)
+            )[0]
+            if missed:
+                self._record_expirations(missed)
         self.next_due = started + float(next_due) if next_due is not None else None
         self._schedule_version = version
         self._notified_due_version = -1
@@ -540,10 +670,15 @@ class QueueManager:
             max(0, offset),
         )
         candidates = []
-        for raw_id, raw_task in rows:
+        for raw_id, raw_task, queued_at, priority, attempt in rows:
             job_id = raw_id.decode()
             try:
                 task = GPUTask.model_validate_json(raw_task)
+                if queued_at:
+                    object.__setattr__(task, "_enqueued_at", float(queued_at))
+                if attempt:
+                    object.__setattr__(task, "_queue_attempt", attempt)
+                task.priority = Priority(int(priority))
             except (TypeError, ValueError):
                 # Claim validates the payload and quarantines unreadable jobs.
                 # A malformed item must never block all other priorities.
@@ -554,11 +689,27 @@ class QueueManager:
         return count, candidates
 
     async def claim_task(
-        self, job_id: str, worker_id: str, *, concurrency_limit: int | None = None
+        self,
+        job_id: str,
+        worker_id: str,
+        *,
+        concurrency_limit: int | None = None,
+        max_concurrent_batches: int | None = None,
+        max_inflight_jobs: int | None = None,
+        fence: tuple[str, str, str, str] | None = None,
+        placement: dict | None = None,
+        expected_queue: str | None = None,
     ) -> tuple[str, GPUTask, Any] | None:
         """Claim a specific candidate iff still runnable. Admission is atomic across agents."""
         claimed = await self.claim_tasks(
-            [job_id], worker_id, concurrency_limit=concurrency_limit
+            [job_id],
+            worker_id,
+            concurrency_limit=concurrency_limit,
+            max_concurrent_batches=max_concurrent_batches,
+            max_inflight_jobs=max_inflight_jobs,
+            fence=fence,
+            placement=placement,
+            expected_queue=expected_queue,
         )
         return claimed[0] if claimed else None
 
@@ -609,22 +760,57 @@ class QueueManager:
         return list(replies)
 
     async def claim_tasks(
-        self, ids: list[str], worker_id: str, *, concurrency_limit: int | None = None
+        self,
+        ids: list[str],
+        worker_id: str,
+        *,
+        concurrency_limit: int | None = None,
+        max_concurrent_batches: int | None = None,
+        max_inflight_jobs: int | None = None,
+        fence: tuple[str, str, str, str] | None = None,
+        placement: dict | None = None,
+        expected_queue: str | None = None,
     ) -> list[tuple[str, GPUTask, Any]]:
-        """Pipeline independent, atomic claims. Return only admitted jobs, in order."""
+        """Reserve one dispatch per handler. Each admitted member has its own lease."""
         if not ids:
             return []
+        caps = [c for c in (concurrency_limit, max_inflight_jobs) if c is not None]
+        if any(c < 1 for c in caps) or (
+            max_concurrent_batches is not None and max_concurrent_batches < 1
+        ):
+            raise ValueError("Claim limits must be positive")
+        job_cap = min(caps, default=0)
+        await self.accounting.setup()
+        if (
+            placement
+            and "planned_width" not in placement
+            and ("fixed_mb" in placement or "estimated_batch_seconds" in placement)
+        ):
+            placement = {**placement, "planned_width": len(ids)}
+        placement_json = placement_data(placement)
+        dispatch = uuid.uuid4().hex
         requests = [(job_id, uuid.uuid4().hex) for job_id in ids]
-        rows = await self._run_batch(
+        common = [
+            worker_id,
+            job_cap,
+            max_concurrent_batches or 0,
+            self.lease_ttl,
+            placement_json,
+            dispatch,
+            *(fence or ("", "", "", "")),
+            expected_queue or "",
+        ]
+        groups = await self._run_batch(
             self._claim,
             [
                 (
                     [self.queue_prefix],
-                    [job_id, worker_id, token, self.lease_ttl, concurrency_limit or 0],
+                    [*common, *chain.from_iterable(requests[i : i + _CLAIM_CHUNK])],
                 )
-                for job_id, token in requests
+                for i in range(0, len(requests), _CLAIM_CHUNK)
             ],
         )
+        rows = chain.from_iterable(groups)
         accepted = []
         # Publish no local lease until all replies have been decoded. If the
         # connection drops, unreturned claims remain recoverable in Redis.
@@ -633,10 +819,12 @@ class QueueManager:
                 continue
             try:
                 task = GPUTask.model_validate_json(row[0])
+                if row[4]:
+                    task.priority = Priority(int(row[4]))
                 data = self._deserialize(row[1])
                 if row[3]:
                     task, data = self._inherit(task, data)
-                accepted.append((job_id, token, task, data, float(row[2])))
+                accepted.append((job_id, token, task, data, float(row[2]), row[5]))
             except (ValueError, TypeError) as exc:
                 await self.fail_task(
                     job_id,
@@ -645,10 +833,27 @@ class QueueManager:
                     error_code="INVALID_TASK",
                     attempt=token,
                 )
-        for job_id, token, _, _, wait in accepted:
+        # A reply can arrive after another local worker reclaimed the job.
+        # Only conflicting replies require a second Redis round trip.
+        conflicts = {jid: token for jid, token, *_ in accepted if jid in self._held}
+        if conflicts:
+            previous = {jid: self._held[jid] for jid in conflicts}
+            lost = await self.lost_attempts(conflicts)
+            accepted = [
+                item
+                for item in accepted
+                if item[0] not in lost
+                and self._held.get(item[0]) in (None, previous.get(item[0]))
+            ]
+        for job_id, token, task, _, wait, metered in accepted:
+            if old := self._held.get(job_id):
+                self._metered.discard(old)
+            if metered:
+                self._metered.add(token)
             self._held[job_id] = token
+            self._dispatches[job_id] = f"{dispatch}:{resolve_handler_name(task)}"
             self._queue_times[job_id] = wait
-        return [(job_id, task, data) for job_id, _, task, data, _ in accepted]
+        return [(job_id, task, data) for job_id, _, task, data, _, _ in accepted]
 
     async def get_next_task(
         self,
@@ -669,21 +874,40 @@ class QueueManager:
         """Return the fencing token for the locally held claim."""
         return self._held.get(job_id)
 
+    def dispatch_id(self, job_id: str) -> str | None:
+        """Return the shared batch identifier of a locally held attempt."""
+        return self._dispatches.get(job_id)
+
+    def _matches_result(self, job_id: str, token: str, result: JobResult) -> bool:
+        if result.job_id != job_id or result.attempt_id not in (None, token):
+            return False
+        # A late reply may identify its old dispatch without an attempt ID.
+        # Do not let it consume a new local lease, even on a failed commit.
+        return (
+            result.dispatch_id is None
+            or token != self._held.get(job_id)
+            or result.dispatch_id == self.dispatch_id(job_id)
+        )
+
     def queue_time(self, job_id: str) -> float:
         """Seconds spent runnable before this attempt, excluding scheduled delays."""
         return self._queue_times.get(job_id, 0.0)
 
     def _forget(self, job_id: str, attempt: str) -> None:
+        self._metered.discard(attempt)
         if self._held.get(job_id) == attempt:
             self._held.pop(job_id, None)
+            self._dispatches.pop(job_id, None)
             self._queue_times.pop(job_id, None)
 
     async def _lease_loop(self) -> None:
         next_reap = time.monotonic() + self.reap_interval
         while True:
+            _check_cancelled()
             await asyncio.sleep(min(self.lease_ttl / 3, self.reap_interval))
             try:
                 await self.renew_leases()
+                _check_cancelled()
                 if time.monotonic() >= next_reap:
                     await self.reap_expired()
                     next_reap = time.monotonic() + self.reap_interval
@@ -716,7 +940,9 @@ class QueueManager:
         """Recover expired claims according to their remaining retry budgets."""
         if self._redis is None:
             return 0
-        expired = await self._expired(keys=[self.queue_prefix], args=[batch])
+        expired, damaged = await self._expired(keys=[self.queue_prefix], args=[batch])
+        if damaged:
+            await self.accounting.reconcile()
         recovered = 0
         for raw in expired:
             # Expiry checked again atomically alongside the move.
@@ -741,9 +967,14 @@ class QueueManager:
         code: str = "",
         retry: bool = False,
         elapsed: float | None = None,
+        result: JobResult | None = None,
+        checkpoint_progress: float | None = None,
     ) -> str | None:
         token = attempt if attempt is not None else self._held.get(job_id, "")
-        if mode not in {"cancel", "clear", "reap"} and not token:
+        needs_attempt = mode not in {"cancel", "reap", "expire_queued"}
+        if result is not None and not self._matches_result(job_id, token, result):
+            return None
+        if needs_attempt and not token:
             return None
         if elapsed is not None and (not math.isfinite(elapsed) or elapsed < 0):
             elapsed = None
@@ -760,12 +991,15 @@ class QueueManager:
                     int(retry),
                     self.retry_backoff,
                     "" if elapsed is None else elapsed,
+                    "" if checkpoint_progress is None else checkpoint_progress,
+                    measurement(result),
+                    (result.dispatch_id or "") if result is not None else "",
                 ],
             )
         finally:
             # A network error can mean either the write was lost or the reply
             # was lost. Stop renewing this attempt so either case recovers.
-            if mode not in {"cancel", "clear", "reap"}:
+            if needs_attempt:
                 self._forget(job_id, token)
         if state is not None:
             self._forget(job_id, token)
@@ -793,13 +1027,20 @@ class QueueManager:
                         else "TASK_EXECUTION_FAILED"
                     ),
                     elapsed=result.execution_time,
+                    result=result,
                 )
             )
         if result.status == JobStatus.CANCELLED:
-            return bool(await self._move(job_id, "cancelled", attempt=attempt))
+            return bool(
+                await self._move(job_id, "cancelled", attempt=attempt, result=result)
+            )
         if result.status == JobStatus.YIELDED:
             return await self.yield_task(
-                job_id, result.resume_state, result.progress, attempt=attempt
+                job_id,
+                result.resume_state,
+                result.progress,
+                attempt=attempt,
+                result=result,
             )
         token = attempt if attempt is not None else self._held.get(job_id, "")
         return (await self.complete_tasks([(job_id, result, token)]))[0]
@@ -811,54 +1052,77 @@ class QueueManager:
         if not items:
             return []
         commands = []
-        try:
-            for job_id, result, token in items:
-                if result.status != JobStatus.COMPLETED:
-                    raise ValueError("complete_tasks accepts only completed results")
-                mode, message, code = "completed", "", ""
-                elapsed = result.execution_time
-                if elapsed is not None and (not math.isfinite(elapsed) or elapsed < 0):
-                    elapsed = None
-                try:
-                    output = result.model_dump()
-                    for key in ("started_at", "completed_at"):
-                        if output[key] is not None:
-                            output[key] = output[key].isoformat()
-                    payload = self._serialize(output)
-                    if len(payload) > self.max_result_bytes:
-                        mode, payload = "fail", b""
-                        message, code = (
-                            "Result exceeds MAX_RESULT_BYTES",
-                            "RESULT_TOO_LARGE",
-                        )
-                except (TypeError, ValueError, OverflowError) as exc:
+        submitted = []
+        accepted = [False] * len(items)
+        for i, (job_id, result, token) in enumerate(items):
+            if not self._matches_result(job_id, token, result):
+                continue
+            submitted.append(i)
+            if result.status != JobStatus.COMPLETED:
+                raise ValueError("complete_tasks accepts only completed results")
+            mode, message, code = "completed", "", ""
+            elapsed = result.execution_time
+            if elapsed is not None and (not math.isfinite(elapsed) or elapsed < 0):
+                elapsed = None
+            try:
+                output = result.model_dump(exclude_none=True)
+                for field in ("result_data", "resume_state"):
+                    if field in output:
+                        output[field] = _normalize_result_keys(output[field])
+                if elapsed is None:
+                    # Let readers use the elapsed time measured by Redis.
+                    output.pop("execution_time", None)
+                output["attempt_id"] = token
+                if token == self._held.get(job_id):
+                    output["dispatch_id"] = self.dispatch_id(job_id)
+                for key in ("started_at", "completed_at"):
+                    if key in output:
+                        output[key] = output[key].isoformat()
+                payload = self._serialize(output)
+                if len(payload) > self.max_result_bytes:
                     mode, payload = "fail", b""
-                    message, code = f"Cannot encode result: {exc}", "INVALID_RESULT"
-                commands.append(
-                    (
-                        [self.queue_prefix, f"{self.result_prefix}:{job_id}"],
-                        [
-                            job_id,
-                            mode,
-                            token,
-                            payload,
-                            message,
-                            code,
-                            0,
-                            0,
-                            "" if elapsed is None else elapsed,
-                            result.result_url or "",
-                        ],
+                    message, code = (
+                        "Result exceeds MAX_RESULT_BYTES",
+                        "RESULT_TOO_LARGE",
                     )
+            except (TypeError, ValueError, OverflowError) as exc:
+                mode, payload = "fail", b""
+                message, code = f"Cannot encode result: {exc}", "INVALID_RESULT"
+            commands.append(
+                (
+                    [self.queue_prefix, f"{self.result_prefix}:{job_id}"],
+                    [
+                        job_id,
+                        mode,
+                        token,
+                        payload,
+                        message,
+                        code,
+                        0,
+                        0,
+                        "" if elapsed is None else elapsed,
+                        result.result_url or "",
+                        measurement(result)
+                        if token in self._metered or token != self._held.get(job_id)
+                        else "",
+                        result.dispatch_id or "",
+                    ],
                 )
+            )
+        if not commands:
+            return accepted
+        try:
             states = await self._run_batch(self._transition, commands)
         finally:
             # With a partial reply only Redis knows the committed subset.
             # Do not keep ambiguous attempts alive or requeue successes.
-            for job_id, _, token in items:
+            for i in submitted:
+                job_id, _, token = items[i]
                 self._forget(job_id, token)
         self.wake()
-        return [state == b"completed" for state in states]
+        for i, state in zip(submitted, states, strict=True):
+            accepted[i] = state == b"completed"
+        return accepted
 
     async def fail_task(
         self,
@@ -868,18 +1132,41 @@ class QueueManager:
         *,
         attempt: str | None = None,
         error_code: str | None = None,
+        result: JobResult | None = None,
     ) -> bool:
         """Return True iff this failure scheduled a retry. Never sleep on the worker."""
         return (
-            await self._move(
+            await self.fail_attempt(
                 job_id,
-                "fail",
+                error_message,
                 attempt=attempt,
                 retry=retry,
-                message=error_message,
-                code=error_code or "TASK_EXECUTION_FAILED",
+                error_code=error_code,
+                result=result,
             )
             == "retrying"
+        )
+
+    async def fail_attempt(
+        self,
+        job_id: str,
+        error_message: str,
+        retry: bool = True,
+        *,
+        attempt: str | None = None,
+        error_code: str | None = None,
+        result: JobResult | None = None,
+    ) -> str | None:
+        """Return failed, retrying or None if this attempt no longer owns the job."""
+        return await self._move(
+            job_id,
+            "fail",
+            attempt=attempt,
+            retry=retry,
+            message=error_message,
+            code=error_code or "TASK_EXECUTION_FAILED",
+            result=result,
+            elapsed=result.execution_time if result else None,
         )
 
     async def release_task(self, job_id: str, *, attempt: str | None = None) -> bool:
@@ -893,9 +1180,12 @@ class QueueManager:
         progress: float | None = None,
         *,
         attempt: str | None = None,
+        result: JobResult | None = None,
     ) -> bool:
         """Persist a cooperative checkpoint and give up the current claim."""
-        token = attempt or self._held.get(job_id)
+        if progress is not None and not 0 <= progress <= 1:
+            raise ValueError("Progress must be in [0, 1]")
+        token = attempt if attempt is not None else self._held.get(job_id)
         if not token:
             return False
         raw = await self.db.hget(self.job_key(job_id), "task")
@@ -906,32 +1196,70 @@ class QueueManager:
         task.progress = progress
         return bool(
             await self._move(
-                job_id, "yield", payload=task.model_dump_json(), attempt=token
+                job_id,
+                "yield",
+                payload=task.model_dump_json(exclude_defaults=True),
+                attempt=token,
+                result=result,
+                checkpoint_progress=progress,
             )
         )
+
+    async def expire_queued(
+        self,
+        job_id: str,
+        *,
+        attempt: str | None = None,
+        message: str = "Deadline elapsed in the queue",
+        code: str = "DEADLINE_EXCEEDED",
+    ) -> bool:
+        """Expire a pending job or the exact lease won while checking its deadline."""
+        state = await self._move(
+            job_id,
+            "fail" if attempt is not None else "expire_queued",
+            attempt=attempt,
+            message=message,
+            code=code,
+        )
+        return state == "failed"
 
     async def cancel_job(self, job_id: str) -> bool:
         """Cancel an outstanding job and notify subscribers."""
         return bool(await self._move(job_id, "cancel"))
 
-    async def cancel_group(self, group_id: str) -> int:
+    async def cancel_group(self, group_id: str, **owner: str | None) -> int:
         """Cancel pending and running jobs registered to one group."""
-        key = f"{self.queue_prefix}:group:{json.dumps(group_id)}"
+        key = f"{self.queue_prefix}:group:{_group_key(group_id, owner)}"
         ids = cast(list[bytes], await self.db.zrange(key, 0, -1))
+        return await self._cancel_snapshot(
+            "cancel", [(jid, b"", b"", b"") for jid in ids]
+        )
+
+    async def _cancel_snapshot(
+        self, mode: str, rows: list[tuple[bytes, bytes, bytes, bytes]]
+    ) -> int:
+        """Cancel groups by job ID and ready lists by exact enqueue identity."""
         cancelled = 0
-        for start in range(0, len(ids), 256):
-            page = [v.decode() for v in ids[start : start + 256]]
+        for start in range(0, len(rows), 256):
+            page = [
+                (raw.decode(), p, stamp, token)
+                for raw, p, stamp, token in rows[start : start + 256]
+            ]
             replies = await self._run_batch(
                 self._transition,
                 [
                     (
                         [self.queue_prefix, f"{self.result_prefix}:{jid}"],
-                        [jid, "cancel", "", b"", "", "", 0, 0, ""],
+                        [jid, mode, p, stamp, token, "", 0, 0, ""],
                     )
-                    for jid in page
+                    for jid, p, stamp, token in page
                 ],
             )
-            cancelled += sum(bool(r) for r in replies)
+            for (jid, _, _, _), reply in zip(page, replies, strict=True):
+                if reply:
+                    cancelled += 1
+                    if held := self._held.get(jid):
+                        self._forget(jid, held)
         if cancelled:
             self.wake()
         return cancelled
@@ -961,26 +1289,35 @@ class QueueManager:
         try:
             while True:
                 changed.clear()
+                reader = current_task()
+                cancelling = reader.cancelling() if reader else 0
                 row = await self.get_job_info(job_id)
+                _check_cancelled(cancelling)
                 if row is None:
                     return
+                if row["status"] in {"completed", "failed", "cancelled"}:
+                    break
                 if row != last:
                     last = row
                     yield row
-                if row["status"] in {"completed", "failed", "cancelled"}:
-                    return
+                # The next anext() may run in a different task after yield.
+                reader = current_task()
+                cancelling = reader.cancelling() if reader else 0
                 try:
                     await asyncio.wait_for(changed.wait(), 1)
                 except TimeoutError:
                     pass
+                _check_cancelled(cancelling)
         finally:
             waiters.discard(notify)
             if not waiters:
                 del self._state_waiters[job_id]
+        # A client can stop reading as soon as it receives the terminal state.
+        yield row
 
     async def is_cancelled(self, job_id: str, *, attempt: str | None = None) -> bool:
         """Check whether a job or its current attempt has been cancelled."""
-        if attempt:
+        if attempt is not None:
             return bool(await self.lost_attempts({job_id: attempt}))
         return await self.db.hget(self.job_key(job_id), "status") == b"cancelled"
 
@@ -1016,6 +1353,12 @@ class QueueManager:
                 notified.add(jid)
                 changed.set()
 
+        def unsubscribe(jid: str) -> None:
+            waiters = self._result_waiters[jid]
+            waiters.discard(notify)
+            if not waiters:
+                del self._result_waiters[jid]
+
         for jid in pending:
             self._result_waiters.setdefault(jid, set()).add(notify)
         loop = asyncio.get_running_loop()
@@ -1039,22 +1382,45 @@ class QueueManager:
                 changed.clear()
                 if not check:
                     continue
+                # A nested Redis wait_for can finish just as the caller cancels
+                # the read. Preserve that cancellation before waiting again.
+                reader = current_task()
+                cancelling = reader.cancelling() if reader else 0
                 results = await self.get_results(check)
+                _check_cancelled(cancelling)
                 ready = [r for r in results if r is not None]
                 if ready:
+                    # The transport may pause at yield, even on the last page.
                     for r in ready:
                         pending.pop(r.job_id)
+                        unsubscribe(r.job_id)
                     yield ready
         finally:
-            for jid in set(ids):
-                waiters = self._result_waiters[jid]
-                waiters.discard(notify)
-                if not waiters:
-                    del self._result_waiters[jid]
+            for jid in pending:
+                unsubscribe(jid)
 
     def _decode_result(
         self, job_id: str, row: Sequence[bytes | str | None], raw: bytes | None
     ) -> JobResult | None:
+        if raw and len(row) == 7:
+            task_id, wait, retries, worker, start, end, elapsed = row
+            data = self._deserialize(raw)
+            data.update(
+                job_id=job_id,
+                task_id=task_id,
+                status="completed",
+                retry_count=int(retries or 0),
+                queue_time=float(wait) if wait else None,
+            )
+            for name, value in (
+                ("worker_id", worker),
+                ("started_at", start),
+                ("completed_at", end),
+                ("execution_time", elapsed),
+            ):
+                if data.get(name) is None and value is not None:
+                    data[name] = value
+            return JobResult(**data)
         info = self._info(job_id, row)
         if not info or info["status"] not in {"completed", "failed", "cancelled"}:
             return None
@@ -1092,6 +1458,32 @@ class QueueManager:
         """Return the job state and metadata without loading its input."""
         return self._info(job_id, await self.db.hmget(self.job_key(job_id), lua.INFO))
 
+    async def ownership(
+        self, job_ids: list[str], *, schedules: bool = False
+    ) -> list[dict | None]:
+        """Check job and schedule ownership without reading any task payload."""
+        if not job_ids:
+            return []
+        pipe = self.db.pipeline(transaction=False)
+        for job_id in job_ids:
+            if schedules:
+                pipe.exists(f"{self.queue_prefix}:schedule:{job_id}")
+            pipe.hmget(self.job_key(job_id), "status", *_OWNER)
+        replies = iter(await pipe.execute())
+        result = []
+        for _ in job_ids:
+            present = next(replies) if schedules else True
+            status, *fields = next(replies)
+            result.append(
+                {
+                    k: v.decode() if v is not None else None
+                    for k, v in zip(_OWNER, fields, strict=True)
+                }
+                if present and status
+                else None
+            )
+        return result
+
     async def _job_rows(self, ids: Sequence[Any]) -> list[dict]:
         if not ids:
             return []
@@ -1111,19 +1503,20 @@ class QueueManager:
         raw = await self.db.lrange(f"{self.job_key(job_id)}:history", 0, -1)
         return [json.loads(entry) for entry in raw]
 
-    async def get_recent_jobs(self, limit: int = 50) -> list[dict]:
+    async def get_recent_jobs(self, limit: int = 50, **owner: str | None) -> list[dict]:
         """Return recent jobs with their current states."""
         if limit <= 0:
             return []
-        ids = await self.db.zrevrange(
-            f"{self.queue_prefix}:recent", 0, min(limit, 1000) - 1
-        )
+        key = f"{self.queue_prefix}:recent"
+        if owner.get("tenant_id") is not None:
+            key += ":" + json.dumps([owner.get(k) for k in _OWNER])
+        ids = await self.db.zrevrange(key, 0, min(limit, 1000) - 1)
         return await self._job_rows(ids)
 
-    async def get_group(self, group_id: str) -> list[dict]:
+    async def get_group(self, group_id: str, **owner: str | None) -> list[dict]:
         """Read the job records associated with a group."""
         ids = await self.db.zrange(
-            f"{self.queue_prefix}:group:{json.dumps(group_id)}", 0, -1
+            f"{self.queue_prefix}:group:{_group_key(group_id, owner)}", 0, -1
         )
         return await self._job_rows(ids)
 
@@ -1138,7 +1531,11 @@ class QueueManager:
 
     @staticmethod
     def _inherit(task: GPUTask, result: dict) -> tuple[GPUTask, Any]:
+        if not isinstance(result, dict):
+            raise ValueError("Invalid inherited job result")
         ref = result.get("result_url")
+        if ref is not None and not isinstance(ref, str):
+            raise ValueError("Invalid inherited artifact reference")
         if ref and ref.startswith("artifact://"):
             task = task.model_copy(update={"input_url": ref})
             return task, None
@@ -1175,6 +1572,8 @@ class QueueManager:
         for priority in Priority:
             n = 2 * priority.value
             stats = rows[n + 1]
+            starts = int(stats.get(b"starts", 0))
+            finishes = int(stats.get(b"finishes", 0))
             result[priority] = QueueStats(
                 priority=priority,
                 pending_count=int(rows[n]),
@@ -1183,23 +1582,20 @@ class QueueManager:
                 failed_count=int(stats.get(b"failed", 0)),
                 retries=int(stats.get(b"retries", 0)),
                 lost_leases=int(stats.get(b"lost_leases", 0)),
-                average_wait_time=float(stats.get(b"wait", 0))
-                / max(1, int(stats.get(b"starts", 0))),
+                wait_samples=starts,
+                execution_samples=finishes,
+                average_wait_time=float(stats.get(b"wait", 0)) / max(1, starts),
                 average_execution_time=float(stats.get(b"elapsed", 0))
-                / max(1, int(stats.get(b"finishes", 0))),
+                / max(1, finishes),
             )
         return result
 
     async def clear_queue(self, priority: Priority) -> int:
         """Cancel only jobs in the ready-list snapshot, never a later claim."""
-        ids = await self.db.lrange(self.priority_queues[Priority(priority)], 0, -1)
-        removed = 0
-        for raw in reversed(ids):
-            if await self._move(
-                raw.decode() if isinstance(raw, bytes) else raw, "clear"
-            ):
-                removed += 1
-        return removed
+        rows = await self._clear_snapshot(
+            keys=[self.queue_prefix], args=[Priority(priority).value]
+        )
+        return await self._cancel_snapshot("clear", rows)
 
     async def pause_queue(self, priority: Priority) -> None:
         """Suspend new claims at one priority."""

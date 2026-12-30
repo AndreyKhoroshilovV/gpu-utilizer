@@ -14,16 +14,56 @@ import pytest
 
 from gpu_utilizer.artifacts import ArtifactStore
 from gpu_utilizer.models.task import GPUTask, JobResult, JobStatus
-from scripts.load_benchmark import ObservedQueue, Stats, Work, benchmark, page, parse
+from scripts.load_benchmark import (
+    ObservedQueue,
+    Stats,
+    Work,
+    benchmark,
+    monitor,
+    page,
+    parse,
+)
 from scripts.load_cuda import summarize_traces
 from scripts.load_profile import WINDOW, BatchProfile, Durations, TimedQueue
 from scripts.load_reference import triton, verify
+
+
+async def test_monitor_ends_even_when_a_redis_read_consumes_cancellation():
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def pending_count():
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            return 0
+
+    q = Mock(pending_count=pending_count)
+    watch = asyncio.create_task(monitor(q, Stats(), Mock(), Mock(), stopped))
+    await asyncio.wait_for(started.wait(), 2)
+    stopped.set()
+    watch.cancel()
+    await asyncio.wait_for(watch, 2)
 
 
 def test_options_and_limits() -> None:
     """Reject unsupported scenario combinations and unsafe load limits."""
     args = parse(["--scenario", "burst", "--jobs", "10000"])
     assert args.jobs == 10000 and args.model == ["resnet18", "superres", "whisper"]
+    assert (args.prepare_workers, args.prefetch, args.microbatch_size) == (1, 1, 8)
+    tuned = parse(
+        ["--prepare-workers", "4", "--prefetch", "0", "--microbatch-size", "2"]
+    )
+    assert (tuned.prepare_workers, tuned.prefetch, tuned.microbatch_size) == (4, 0, 2)
+    for option in (
+        ["--prepare-workers", "0"],
+        ["--prefetch", "5"],
+        ["--microbatch-size", "17"],
+        ["--scenario", "faults", "--prefetch", "2"],
+    ):
+        with pytest.raises(SystemExit):
+            parse(option)
     assert parse(["--scenario", "stream"]).seconds == 1800
     assert not args.adaptive
     assert not args.profile and args.cpu_threads is None and not args.cuda_trace

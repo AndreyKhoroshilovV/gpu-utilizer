@@ -17,11 +17,9 @@ _WINDOW = 64
 _MAX_PROFILES = 256
 
 
-def _key(gpu: int, task: GPUTask) -> tuple:
-    # Grouping many requests is the independent variable. Each request's
-    # internal batch size, version and tensor format are held constant.
+def workload_key(task: GPUTask) -> tuple:
+    """Describe one request's computation. Admission enforces owner isolation."""
     return (
-        gpu,
         resolve_handler_name(task),
         task.model,
         task.version,
@@ -33,10 +31,11 @@ def _key(gpu: int, task: GPUTask) -> tuple:
         task.tags.get("shape"),
         task.tags.get("dtype"),
         task.tags.get("precision"),
-        task.team_id,
-        task.project_id,
-        task.user_id,
     )
+
+
+def _key(gpu: int, task: GPUTask) -> tuple:
+    return (gpu,) + workload_key(task)
 
 
 @dataclass(frozen=True)
@@ -46,6 +45,7 @@ class Estimate:
     execution_ms: float | None = None
     peak_mb: int | None = None
     auto_peak_mb: int | None = None
+    transfer_ms: float = 0.0
 
 
 _UNKNOWN = Estimate()
@@ -95,9 +95,14 @@ def _fit(groups: dict[int, list[float]], *, upper: bool) -> _Line | None:
 
 @dataclass
 class _Profile:
-    samples: deque[tuple[int, float, int | None, float]] = field(
+    # Service and switch events have different frequencies. A run of warm
+    # calls should not erase the cost of the last cold loads or RAM restores.
+    samples: deque[tuple[int, float, int | None, float, float]] = field(
         default_factory=lambda: deque(maxlen=_WINDOW)
     )
+    cold_loads: deque[float] = field(default_factory=lambda: deque(maxlen=_WINDOW))
+    restores: deque[float] = field(default_factory=lambda: deque(maxlen=_WINDOW))
+    transfers: dict[int, float] = field(default_factory=dict)
     duration: _Line | None = None
     memory: _Line | None = None
     exact_peaks: dict[int, int] = field(default_factory=dict)
@@ -105,20 +110,60 @@ class _Profile:
     latency: float = 0.0
     typical_size: float = 0.0
 
+    @property
+    def cold_load_ms(self) -> float:
+        return median(self.cold_loads) if self.cold_loads else 0.0
+
+    @property
+    def restore_ms(self) -> float:
+        return median(self.restores) if self.restores else 0.0
+
+    def append(
+        self,
+        n: int,
+        elapsed: float,
+        mb: int | None,
+        queue: float,
+        cold: float,
+        restore: float,
+        transfer: float,
+    ) -> None:
+        self.samples.append((n, elapsed, mb, queue, transfer))
+        if cold:
+            self.cold_loads.append(cold)
+        if restore:
+            self.restores.append(restore)
+
+    def rows(self) -> list:
+        """Pack independent switch histories into the bounded numeric columns."""
+        rows = []
+        for i, (n, ms, mb, queued, transfer) in enumerate(self.samples):
+            cold = self.cold_loads[i] if i < len(self.cold_loads) else 0.0
+            restore = self.restores[i] if i < len(self.restores) else 0.0
+            row = [n, ms, mb, queued, cold]
+            if restore or transfer:
+                row.extend([restore, transfer])
+            rows.append(row)
+        return rows
+
     def update(self) -> None:
         """Add a successful measurement to the bounded observation window."""
         times: dict[int, list[float]] = defaultdict(list)
         peaks: dict[int, list[float]] = defaultdict(list)
-        for size, elapsed, mb, _ in self.samples:
+        transfers: dict[int, list[float]] = defaultdict(list)
+        for size, elapsed, mb, _, transfer in self.samples:
             times[size].append(elapsed)
+            if transfer:
+                transfers[size].append(transfer)
             if mb is not None and mb > 0:
                 peaks[size].append(mb)
         self.duration = _fit(times, upper=False)
         self.memory = _fit(peaks, upper=True)
         self.exact_peaks = {n: math.ceil(max(v)) for n, v in peaks.items()}
         self.measured = {n: median(v) for n, v in times.items() if len(v) >= 3}
-        self.latency = median(ms + queued for _, ms, _, queued in self.samples)
-        self.typical_size = median(n for n, _, _, _ in self.samples)
+        self.latency = median(ms + queued for _, ms, _, queued, _ in self.samples)
+        self.typical_size = median(n for n, _, _, _, _ in self.samples)
+        self.transfers = {n: median(values) for n, values in transfers.items()}
 
     def estimate(self, n: int) -> Estimate:
         """Estimate execution time and memory for a proposed batch."""
@@ -133,7 +178,8 @@ class _Profile:
             reference = min(max(n, self.memory.smallest), self.memory.largest)
             high = self.memory.at(reference) or 0
             adaptive = max(64, math.ceil(1.25 * max(peak, high * n / reference, high)))
-        return Estimate(ms, peak or None, adaptive)
+        # Wall time already includes the transfer's non-overlapped part.
+        return Estimate(ms, peak or None, adaptive, self.transfers.get(n, 0.0))
 
 
 class ResourcePredictor:
@@ -141,10 +187,22 @@ class ResourcePredictor:
 
     def __init__(self) -> None:
         self._profiles: OrderedDict[tuple, _Profile] = OrderedDict()
+        self._eviction_rates: dict[int, deque[float]] = {}
         self.observations = 0
         self.time_predictions = 0
         self.memory_predictions = 0
         self.cost_placements = 0
+
+    def observe_eviction(self, gpu: int, mb: int, elapsed_ms: float) -> None:
+        """Learn the process round trip for freeing one MiB on this device."""
+        if mb > 0 and math.isfinite(elapsed_ms) and elapsed_ms > 0:
+            samples = self._eviction_rates.setdefault(gpu, deque(maxlen=_WINDOW))
+            samples.append(elapsed_ms / mb)
+
+    def eviction_ms(self, gpu: int, mb: int) -> float:
+        """Use the same initial reclamation rate as cluster placement."""
+        samples = self._eviction_rates.get(gpu)
+        return max(0, mb) * (median(samples) if samples else 0.25)
 
     def observe(self, gpu: int, task: GPUTask, n: int, result: JobResult) -> None:
         """One observation per fully acknowledged batch, never per member."""
@@ -156,8 +214,13 @@ class ResourcePredictor:
         ):
             return
         load = result.model_load_time or 0
+        restore = result.model_restore_time or 0
         elapsed = result.execution_time - load
-        if load < 0 or not math.isfinite(elapsed) or not 0 < elapsed <= task.timeout:
+        if (
+            not 0 <= restore <= load
+            or not math.isfinite(elapsed)
+            or not 0 < elapsed <= task.timeout
+        ):
             return
         peak = result.peak_memory_mb
         if peak is not None and not 0 < peak <= 2**31 - 1:
@@ -173,9 +236,44 @@ class ResourcePredictor:
         queue_ms = (result.queue_time or 0) * 1000
         if not math.isfinite(queue_ms) or queue_ms < 0:
             queue_ms = 0
-        profile.samples.append((n, elapsed * 1000, peak, queue_ms))
+        transfer = result.transfer_seconds or 0
+        if not math.isfinite(transfer) or transfer < 0:
+            transfer = 0
+        profile.append(
+            n,
+            elapsed * 1000,
+            peak,
+            queue_ms,
+            (load - restore) * 1000,
+            restore * 1000,
+            min(transfer, elapsed) * 1000,
+        )
         profile.update()
         self.observations += 1
+
+    def cold_load_ms(self, gpu: int, task: GPUTask) -> float:
+        """Charge observed cold loading separately from warm execution."""
+        profile = self._profiles.get(_key(gpu, task))
+        return profile.cold_load_ms if profile else 0.0
+
+    def restore_ms(self, gpu: int, task: GPUTask) -> float:
+        """Median time to restore a host copy, excluding cold loader calls."""
+        profile = self._profiles.get(_key(gpu, task))
+        return profile.restore_ms if profile else 0.0
+
+    def service_ms(self, gpu: int, task: GPUTask, n: int | None = None) -> float | None:
+        """Read warm service time without counting an inventory poll as admission."""
+        profile = self._profiles.get(_key(gpu, task))
+        if not profile:
+            return None
+        # A queued job has no assigned batch yet. Use a typical observed
+        # duration for this workload, never a sum of per-job durations.
+        if n is None:
+            return median(row[1] for row in profile.samples)
+        if n in profile.measured:
+            return profile.measured[n]
+        samples = [row[1] for row in profile.samples if row[0] == n]
+        return median(samples) if samples else None
 
     def predict(self, gpu: int, task: GPUTask, n: int) -> Estimate:
         """Look up a device-specific forecast for the incoming request."""
@@ -213,14 +311,29 @@ class ResourcePredictor:
                 wait_ms = min(wait_ms, math.ceil(budget)) if budget > 0 else 0
         return limit, wait_ms
 
+    def offers(self, gpu: int) -> dict[str, dict[str, Any]]:
+        """Advertise recent measured widths with opaque workload identifiers."""
+        from .placement import signature
+
+        rows: dict[str, dict[str, Any]] = {}
+        for key, p in reversed(self._profiles.items()):
+            if key[0] != gpu or not p.measured:
+                continue
+            rows[signature(key[1:])] = {
+                "samples": len(p.samples),
+                "load_ms": p.cold_load_ms,
+                "restore_ms": p.restore_ms,
+                "transfer_by_width_ms": {str(n): ms for n, ms in p.transfers.items()},
+                "times": {str(k): round(v, 4) for k, v in p.measured.items()},
+            }
+            if len(rows) >= 32:
+                break
+        return rows
+
     def dump(self, gpu: int) -> str:
         """Only numeric samples and profile dimensions, never request inputs."""
         return json.dumps(
-            [
-                [key[1:], list(p.samples)]
-                for key, p in self._profiles.items()
-                if key[0] == gpu
-            ],
+            [[key[1:], p.rows()] for key, p in self._profiles.items() if key[0] == gpu],
             separators=(",", ":"),
             allow_nan=False,
         )
@@ -239,9 +352,11 @@ class ResourcePredictor:
         for row in rows[-_MAX_PROFILES:]:
             try:
                 dimensions, samples = row
+                # Reject owner-scoped rows whole. Truncating their keys would
+                # make whichever owner's row arrived first the shared profile.
                 if (
                     not isinstance(dimensions, list)
-                    or len(dimensions) != 14
+                    or len(dimensions) != 11
                     or not isinstance(samples, list)
                 ):
                     continue
@@ -249,19 +364,29 @@ class ResourcePredictor:
                 if key in self._profiles:
                     continue
                 profile = _Profile()
-                for n, ms, mb, queue_ms in samples[-_WINDOW:]:
+                for sample in samples[-_WINDOW:]:
+                    if not isinstance(sample, list) or len(sample) not in (4, 5, 7):
+                        continue
+                    n, ms, mb, queue_ms, load_ms, restore_ms, transfer_ms = sample + [
+                        0.0
+                    ] * (7 - len(sample))
                     if (
                         not isinstance(n, int)
                         or not 1 <= n <= 1024
                         or not 0 < ms <= 1e12
                         or not 0 <= queue_ms <= 1e12
+                        or not 0 <= load_ms <= 1e12
+                        or not 0 <= restore_ms <= 1e12
+                        or not 0 <= transfer_ms <= ms
                     ):
                         continue
                     if mb is not None and (
                         not isinstance(mb, int) or not 0 < mb <= 2**31 - 1
                     ):
                         continue
-                    profile.samples.append((n, ms, mb, queue_ms))
+                    profile.append(
+                        n, ms, mb, queue_ms, load_ms, restore_ms, transfer_ms
+                    )
                 if not profile.samples:
                     continue
                 profile.update()

@@ -211,8 +211,36 @@ def test_pressure_blocks_probes_and_oom_lowers_ceiling(clock):
     trial(tuner, 1, free=2048)
     assert tuner.limits() == (2, 1)
     tuner.oom(2)
+    clock.return_value = 59.999
     trial(tuner, 1, free=8192)
     assert tuner.limits() == (1, 1)
+    clock.return_value = 60.0
+    assert tuner.limits() == (1, 1)
+    trial(tuner, 1, free=8192)
+    assert tuner.limits() == (2, 1)
+
+
+def test_oom_restarts_width_probes_only_after_cooldown(clock):
+    tuner = LocalTuner(max_batch_size=1, max_concurrency=2)
+    trial(tuner, 1)
+    assert tuner.limits() == (1, 2)
+    tuner.oom(1)
+    trial(tuner, 1)
+    assert tuner.limits() == (1, 1)
+    clock.return_value = 60.0
+    trial(tuner, 1)
+    assert tuner.limits() == (1, 2)
+
+
+def test_latest_oom_extends_cooldown_without_relaxing_the_cap(clock):
+    tuner = LocalTuner(8, 3, batch_auto=False, concurrency_auto=False)
+    tuner.oom(4)
+    clock.return_value = 55.0
+    tuner.oom(8)
+    clock.return_value = 114.999
+    assert tuner.limits() == (2, 1)
+    clock.return_value = 115.0
+    assert tuner.limits() == (8, 3)
 
 
 def test_invalid_samples_do_not_change_limits():

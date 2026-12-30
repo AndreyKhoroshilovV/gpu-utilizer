@@ -7,10 +7,12 @@ import asyncio
 import logging
 import signal
 import threading
+from collections.abc import Sequence
 
 from ..config.settings import Settings, get_settings
 from ..core.queue_manager import QueueManager
 from ..core.scheduler import GPUScheduler
+from ..utils.cleanup import finish_cleanup
 from .worker_pool import WorkerPool
 
 
@@ -47,6 +49,7 @@ class StandaloneWorker:
             enable_preemption=settings.enable_preemption,
             zombie_timeout=settings.zombie_timeout,
             vram_reserve_mb=settings.vram_reserve_mb,
+            vram_stall_timeout=settings.vram_stall_timeout,
             handler_modules=settings.handler_modules,
             runtime_config=settings.worker_options(),
         )
@@ -85,20 +88,27 @@ class StandaloneWorker:
                 raise RuntimeError("Lost GPU lease")
         finally:
             self.ready.clear()
-            for waiter in waits:
-                waiter.cancel()
-            await asyncio.gather(*waits, return_exceptions=True)
+            # A cancelled owner must not wake stop waiters with live listeners.
+            await finish_cleanup(asyncio.create_task(self._drain(waits)))
+
+    async def _drain(self, waits: Sequence[asyncio.Task[bool]]) -> None:
+        for waiter in waits:
+            waiter.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+        try:
+            await self.scheduler.stop(grace=self.settings.shutdown_grace)
+        finally:
             try:
-                await self.scheduler.stop(grace=self.settings.shutdown_grace)
-            finally:
                 await self.queue_manager.disconnect()
+            finally:
+                self.shutdown.clear()
                 self.is_running = False
                 self.stopped.set()
 
     async def stop(self) -> None:
         """Drain local work and release queue resources."""
-        self.shutdown.set()
         if self.is_running:
+            self.shutdown.set()
             await self.stopped.wait()
 
 

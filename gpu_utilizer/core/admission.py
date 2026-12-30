@@ -7,14 +7,16 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from ..handlers import resolve_handler_name
+from ..handlers import BatchIsolation, batch_owner, resolve_handler_name
 from ..models.task import GPUTask
-from ..models.worker import GPUInfo, WorkerStatus, has_telemetry
-from .prediction import Estimate, ResourcePredictor
+from ..models.worker import THERMAL_LIMIT_C, GPUInfo, WorkerStatus, has_telemetry
+from .prediction import Estimate, ResourcePredictor, workload_key
+from .tuning import DeviceTuner, joint_controls, parallel_limit
 
 if TYPE_CHECKING:
     from ..workers.gpu_worker import GPUWorker
     from ..workers.worker_pool import WorkerPool
+    from .replicas import ReplicaRegistry
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,43 @@ class Placement:
     wait_ms: int
     estimated_ms: float | None = None
     cost_ranked: bool = False
+    fixed_mb: int | None = None
+    cold_load_ms: float = 0.0
+    restore_ms: float = 0.0
+    eviction_ms: float = 0.0
+    startup_ms: float = 0.0
+    queue_ms: float = 0.0
+    transfer_ms: float = 0.0
+    parallel_workers: int = 0
+
+    @property
+    def components(self) -> dict[str, Any]:
+        """Transfer is part of measured wall time, even with multiple streams."""
+        return dict(
+            queue_ms=self.queue_ms,
+            startup_ms=self.startup_ms,
+            eviction_ms=self.eviction_ms,
+            cold_load_ms=self.cold_load_ms,
+            restore_ms=self.restore_ms,
+            load_ms=self.cold_load_ms + self.restore_ms,
+            restore=self.restore_ms > 0,
+            service_ms=self.estimated_ms,
+            transfer_ms=self.transfer_ms,
+        )
+
+    @property
+    def completion_ms(self) -> float | None:
+        """Use the same end-to-end estimate for cost, SLO and reservations."""
+        if self.estimated_ms is None:
+            return None
+        return (
+            self.queue_ms
+            + self.startup_ms
+            + self.eviction_ms
+            + self.cold_load_ms
+            + self.restore_ms
+            + self.estimated_ms
+        )
 
 
 class BatchLimits:
@@ -39,7 +78,7 @@ class BatchLimits:
 
     def reduce(self, gpu_id: int, task: GPUTask, failed_size: int) -> None:
         """Lower the safe batch ceiling after an out-of-memory failure."""
-        key = (gpu_id, batch_key(task))
+        key = (gpu_id, workload_key(task))
         if key not in self._limits and len(self._limits) >= 512:
             self._limits.pop(next(iter(self._limits)))
         # A late OOM on another worker must not undo a stricter, newer cap.
@@ -50,35 +89,22 @@ class BatchLimits:
         """Return the current batch ceiling for this device and workload."""
         if not self._limits:
             return task.max_batch_size
-        key = (gpu_id, batch_key(task))
+        key = (gpu_id, workload_key(task))
         if key in self._limits:
             size, until = self._limits[key]
             if time.monotonic() < until:
-                return size
+                return min(task.max_batch_size, size)
             self._limits.pop(key)
         return task.max_batch_size
 
 
-def batch_key(t: GPUTask) -> tuple:
-    """Never cross tenants, handlers, timeouts, input schemas or priorities."""
-    return (
-        resolve_handler_name(t),
-        t.model,
-        t.version,
-        t.framework,
-        t.task_type,
+def batch_key(t: GPUTask, *, isolation: BatchIsolation = "user") -> tuple:
+    """Combine the computation with the isolation and scheduling constraints."""
+    return workload_key(t) + (
+        batch_owner(t, isolation),
         t.queue,
         t.priority,
         t.timeout,
-        t.batch_size,
-        t.batch_key,
-        t.data_format,
-        t.tags.get("shape"),
-        t.tags.get("dtype"),
-        t.tags.get("precision"),
-        t.team_id,
-        t.user_id,
-        t.project_id,
         t.memory_estimate,
         t.memory_auto,
         t.model_memory_mb,
@@ -86,9 +112,26 @@ def batch_key(t: GPUTask) -> tuple:
         t.max_batch_wait_ms,
         t.cuda_version,
         t.compute_capability,
-        t.concurrency_limit,
+        t.inflight_limit,
+        t.max_concurrent_batches,
         t.requires_model_cache,
+        t.service_class,
+        t.scheduling,
+        t.target_p50_ms,
+        t.target_p95_ms,
+        t.target_p99_ms,
+        t.max_queue_ms,
+        t.minimum_throughput,
+        t.maximum_error_rate,
+        t.maximum_cost_per_job,
+        t.preemption_policy,
     )
+
+
+def group_key(task: GPUTask, policies: dict[str, BatchIsolation] | None) -> tuple:
+    """Apply the registered handlers' policy consistently throughout a scan."""
+    policy = policies.get(resolve_handler_name(task), "user") if policies else "user"
+    return batch_key(task, isolation=policy)
 
 
 def batch_groups(
@@ -96,6 +139,7 @@ def batch_groups(
     batchable: set[str],
     running: dict[str, Any],
     now: float,
+    policies: dict[str, BatchIsolation] | None = None,
 ) -> dict[tuple, dict[str, float | None]]:
     """Group compatible requests in FIFO order, retaining absolute deadlines."""
     groups: dict[tuple, dict[str, float | None]] = {}
@@ -113,22 +157,28 @@ def batch_groups(
         deadline = t.deadline.timestamp() if t.deadline else None
         if deadline is not None and deadline <= now:
             continue
-        groups.setdefault(batch_key(t), {})[jid] = deadline
+        groups.setdefault(group_key(t, policies), {})[jid] = deadline
     return groups
 
 
-def compatible(first: GPUTask, other: GPUTask) -> bool:
+def compatible(
+    first: GPUTask, other: GPUTask, *, isolation: BatchIsolation = "user"
+) -> bool:
     """Check whether two requests may share a single invocation."""
     return (
-        other.allow_batching
+        first.allow_batching
+        and not first.resumable
+        and first.resume_state is None
+        and other.allow_batching
         and not other.resumable
         and other.resume_state is None
-        and batch_key(first) == batch_key(other)
+        and batch_key(first, isolation=isolation)
+        == batch_key(other, isolation=isolation)
     )
 
 
 def _supports(info: GPUInfo, task: GPUTask) -> bool:
-    if info.temperature >= 90 and has_telemetry(info):
+    if info.temperature >= THERMAL_LIMIT_C and has_telemetry(info):
         return False
     for actual, required in (
         (info.compute_capability, task.compute_capability),
@@ -182,9 +232,13 @@ def _memory(
     # Unseen sizes use a conservative linear estimate. Measurements may
     # increase the reservation but cannot override an explicit memory floor.
     observed = worker.profile(task, n).get("peak_memory_mb") or 0
-    return weights + max(
-        per_input * n, math.ceil(observed), estimate.peak_mb or 0, adaptive_peak
-    )
+    peak = max(math.ceil(observed), estimate.peak_mb or 0, adaptive_peak)
+    if worker.streams_weights(task):
+        # A peak for this workload includes its temporary layer weights even
+        # on a replacement process with no local cache entry yet. Retain the
+        # configured window and activation floor as a separate lower bound.
+        return max(weights + per_input * n, peak)
+    return weights + max(per_input * n, peak)
 
 
 def can_launch_cold(
@@ -198,6 +252,8 @@ def can_launch_cold(
     if resolve_handler_name(task) not in worker.task_process.handlers or not _supports(
         info, task
     ):
+        return False
+    if worker.cache_shortfall_mb(task, cold=True):
         return False
     estimate = predictor.predict(info.gpu_id, task, 1)
     config = worker.handler_config(task)
@@ -214,7 +270,9 @@ def can_preempt(
     predictor: ResourcePredictor | None = None,
 ) -> bool:
     """Avoid repeatedly interrupting a worker for a task it cannot serve."""
-    if resolve_handler_name(task) not in worker.task_process.handlers:
+    if resolve_handler_name(
+        task
+    ) not in worker.task_process.handlers or worker.cache_shortfall_mb(task):
         return False
     estimate = predictor.predict(victim.gpu_id, task, 1) if predictor else Estimate()
     needed = _memory(worker, task, 1, worker.handler_config(task), estimate)
@@ -225,7 +283,7 @@ def can_preempt(
     return False
 
 
-def _batch_limit(
+def batch_limit(
     worker: GPUWorker, gpu_id: int, task: GPUTask, limits: BatchLimits | None
 ) -> int:
     cfg = worker.handler_config(task)
@@ -240,7 +298,10 @@ def _batch_limit(
     # Redis accounts for each member of a batch as an individual claim.
     # Never wait for more requests than a completely idle handler can admit.
     limit = min(
-        limit, task.concurrency_limit or limit, cfg.get("max_concurrency") or limit
+        limit,
+        task.inflight_limit or limit,
+        cfg.get("max_inflight_jobs") or limit,
+        cfg.get("max_concurrency") or limit,
     )
     if limit > 1 and limits:
         limit = min(limit, limits.get(gpu_id, task))
@@ -254,6 +315,8 @@ class _BatchPolicy:
     limits: BatchLimits | None
     predictor: ResourcePredictor | None
     adaptive: bool
+    shortfalls: dict[int, int] | None = None
+    tuners: dict[int, DeviceTuner] | None = None
 
 
 def _plan(
@@ -263,19 +326,39 @@ def _plan(
     free_mb: int,
     policy: _BatchPolicy,
     outstanding_mb: int = 0,
+    *,
+    queue_ms: float = 0.0,
+    restarting: bool = False,
+    startup_ms: float = 0.0,
 ) -> Placement | None:
-    if not _supports(info, task) or worker.status != WorkerStatus.IDLE:
+    if not _supports(info, task) or not (
+        worker.status == WorkerStatus.IDLE
+        or (queue_ms > 0 and worker.status == WorkerStatus.BUSY)
+    ):
         return None
     if resolve_handler_name(task) not in worker.task_process.handlers:
         return None
     cfg = worker.handler_config(task)
-    limit = _batch_limit(worker, info.gpu_id, task, policy.limits)
+    limit = batch_limit(worker, info.gpu_id, task, policy.limits)
     wait_ms = min(task.max_batch_wait_ms, cfg.get("max_batch_wait_ms", 0) or 0)
+    tuner = (
+        policy.tuners.get(info.gpu_id) if policy.adaptive and policy.tuners else None
+    )
+    parallel_workers = 0
+    if tuner and tuner.parallel_workers and joint_controls(cfg):
+        parallel_workers = tuner.parallel_workers
+        limit = min(limit, parallel_limit(cfg, parallel_workers))
+        wait_ms = 0
     if limit > 1 and policy.adaptive and policy.predictor:
         limit, wait_ms = policy.predictor.batch_policy(
             info.gpu_id, task, limit, wait_ms
         )
-    reclaimable = worker.reclaimable_mb(task) if policy.allow_reclaim else 0
+    reclaimable = (
+        worker.reclaimable_mb(task) if policy.allow_reclaim and not restarting else 0
+    )
+    weights = max(task.model_memory_mb, cfg.get("model_memory_mb") or 0)
+    startup_weights = max(0, worker.preload_mb(task) - weights) if restarting else 0
+    cache_shortfall = worker.cache_shortfall_mb(task, cold=restarting)
     # Only wait for a bigger batch when the next member could actually fit.
     if limit > policy.available_jobs:
         limit = min(limit, policy.available_jobs + 1)
@@ -289,11 +372,25 @@ def _plan(
         )
         # A claim may return fewer members due to concurrent agents or limits.
         # Every smaller batch must fit in the reservation as well.
-        need = max(need, _memory(worker, task, n, cfg, estimate))
-        if need > free_mb + reclaimable:
+        need = max(
+            need,
+            startup_weights + _memory(worker, task, n, cfg, estimate, cold=restarting),
+        )
+        if cache_shortfall or need > free_mb + reclaimable:
+            if (
+                n == 1
+                and policy.shortfalls is not None
+                and not outstanding_mb
+                and has_telemetry(info)
+            ):
+                missing = max(cache_shortfall, need - free_mb - reclaimable)
+                gpu = info.gpu_id
+                policy.shortfalls[gpu] = min(
+                    policy.shortfalls.get(gpu, missing), missing
+                )
             break
         speed = worker.profile(task, n).get("items_per_second") or 0
-        viable.append((n, need, speed, estimate.execution_ms))
+        viable.append((n, need, speed, estimate))
     if not viable:
         return None
     # A marginally larger batch is rarely worth reloading a different model.
@@ -309,22 +406,58 @@ def _plan(
     actual = [v for v in viable if v[0] <= policy.available_jobs]
     if not actual:
         return None
-    size, need_mb, speed, ms = actual[-1]
+    size, need_mb, speed, timing = actual[-1]
     if speed:
         # Keep exploring unseen sizes but skip an empirically slower larger
         # batch when enough observations of the current size are available.
         if worker.profile(task, size).get("samples", 0) >= 3:
-            size, need_mb, _, ms = max(actual, key=lambda x: (x[2], x[0]))
+            size, need_mb, _, timing = max(actual, key=lambda x: (x[2], x[0]))
     if size < policy.available_jobs or size == viable[-1][0]:
         wait_ms = 0
+    # A partial claim still needs all weights and the measured workspace.
+    # Bound the removable portion by every feasible smaller batch.
+    variable = min(
+        ((need_mb - peak) // (size - n) for n, peak, _, _ in actual if n < size),
+        default=0,
+    )
+    reclaim = max(0, need_mb - free_mb)
+    eviction = cold = restore = 0.0
+    predictor = policy.predictor
+    if reclaim:
+        eviction = (
+            predictor.eviction_ms(info.gpu_id, reclaim) if predictor else reclaim / 4
+        )
+    if task.requires_model_cache and (
+        restarting or not (worker.has_model(task) or worker.streams_model(task))
+    ):
+        if not restarting and worker.has_cpu_model(task):
+            restore = (
+                predictor.restore_ms(info.gpu_id, task) if predictor else 0
+            ) or weights / 8
+        elif not restarting or not worker.preloads(task):
+            cold = (
+                predictor.cold_load_ms(info.gpu_id, task) if predictor else 0
+            ) or weights / 2
+            # Startup includes explicit preloads. A lazy first load can also
+            # initialize CUDA, so take the longer estimate exactly once.
+            if restarting:
+                cold = max(cold, worker.warmup_ms(task))
     return Placement(
         worker.worker_id,
         info.gpu_id,
         need_mb,
-        max(0, need_mb - free_mb),
+        reclaim,
         size,
         wait_ms,
-        ms,
+        timing.execution_ms,
+        fixed_mb=max(0, need_mb - size * variable),
+        cold_load_ms=cold,
+        restore_ms=restore,
+        eviction_ms=eviction,
+        startup_ms=startup_ms,
+        queue_ms=queue_ms,
+        transfer_ms=timing.transfer_ms,
+        parallel_workers=parallel_workers,
     )
 
 
@@ -343,10 +476,21 @@ def choose_worker(
     adaptive: bool = False,
     strict_telemetry: bool = False,
     blocked: set[str] | None = None,
+    shortfalls: dict[int, int] | None = None,
     exclude_worker: str | None = None,
+    device: int | None = None,
+    available_in: dict[str, float] | None = None,
+    replicas: ReplicaRegistry | None = None,
+    tuners: dict[int, DeviceTuner] | None = None,
 ) -> Placement | None:
-    """Choose a warm, healthy, fitting worker or return None for backfill."""
-    policy = _BatchPolicy(available_jobs, allow_reclaim, limits, predictor, adaptive)
+    """Choose an idle worker or forecast only the supplied busy workers.
+
+    A future plan is advisory. Its caller accounts for the released reservation
+    and must repeat normal admission before claiming work.
+    """
+    policy = _BatchPolicy(
+        available_jobs, allow_reclaim, limits, predictor, adaptive, shortfalls, tuners
+    )
     choices = _placements(
         pool,
         task,
@@ -356,8 +500,57 @@ def choose_worker(
         strict_telemetry=strict_telemetry,
         blocked=blocked,
         exclude_worker=exclude_worker,
+        available_in=available_in,
     )
-    return _rank_by_cost(choices, gpu_hourly_rates)
+    if device is not None:
+        choices = [entry for entry in choices if entry[1].gpu_id == device]
+    best = _rank_by_cost(choices, gpu_hourly_rates)
+    if not best or len(choices) == 1 or available_in is not None:
+        return best
+    warm = (
+        adaptive
+        and task.requires_model_cache
+        and not best.reclaim_mb
+        and pool.workers[best.worker_id].has_model(task)
+    )
+    if not warm and (
+        not replicas
+        or not replicas.weight_deficit(best.worker_id, task, best.reclaim_mb)
+    ):
+        return best
+    # Equivalent processes on a device can differ in which model would be
+    # displaced. Never trade away admission, batch width or a better ETA.
+    peers = {
+        plan.worker_id: plan
+        for _, plan in choices
+        if plan.gpu_id == best.gpu_id
+        and plan.batch_limit == best.batch_limit
+        and plan.reserved_mb == best.reserved_mb
+        and plan.reclaim_mb == best.reclaim_mb
+        and plan.completion_ms == best.completion_ms
+        and plan.cold_load_ms == best.cold_load_ms
+        and plan.restore_ms == best.restore_ms
+        and plan.startup_ms == best.startup_ms
+    }
+    if len(peers) > 1:
+        target: str | None
+        if warm:
+            # If both children have B, leave the A/B generalist free for A.
+            # Start with the original winner so equal shares preserve its rank.
+            target = best.worker_id
+            for wid in peers:
+                worker = pool.workers[wid]
+                if worker.has_model(task) and worker.model_share(task) > pool.workers[
+                    target
+                ].model_share(task):
+                    target = wid
+        elif replicas:
+            target = replicas.eviction_target(list(peers), task, best.reclaim_mb)
+        else:
+            return best
+        if target is not None:
+            return replace(peers[target], cost_ranked=best.cost_ranked)
+    return best
 
 
 def _placements(
@@ -370,14 +563,33 @@ def _placements(
     strict_telemetry: bool,
     blocked: set[str] | None,
     exclude_worker: str | None,
+    available_in: dict[str, float] | None = None,
 ) -> list[tuple[tuple, Placement]]:
-    require_telemetry = strict_telemetry or pool.strict_telemetry or bool(pool.mig_uuid)
+    require_telemetry = (
+        strict_telemetry
+        or pool.strict_telemetry
+        or bool(pool.mig_uuid)
+        or not getattr(pool, "allow_cpu_fallback", False)
+    )
     choices = []
     samples = pool.gpu_info()
-    for wid in list(pool.idle_workers):
+    for wid in list(pool.idle_workers if available_in is None else available_in):
         if wid == exclude_worker:
             continue
+        queue_ms = 0.0
+        if available_in is not None:
+            queue_ms = available_in[wid]
+            if (
+                not math.isfinite(queue_ms)
+                or queue_ms <= 0
+                or pool.busy_workers.get(wid) is None
+                or wid not in pool.workers
+            ):
+                continue
         worker = pool.workers[wid]
+        restarting = worker.is_running and not worker.task_process.is_alive()
+        if restarting and queue_ms:
+            continue
         if resolve_handler_name(task) not in worker.task_process.handlers:
             if blocked is not None:
                 blocked.add("handler")
@@ -410,6 +622,11 @@ def _placements(
                 free,
                 policy,
                 outstanding_mb=reserved_mb.get(gpu_id, 0),
+                queue_ms=queue_ms,
+                restarting=restarting,
+                startup_ms=1000 * pool.startup_seconds.get(gpu_id, 0)
+                if restarting
+                else 0.0,
             )
             if not plan:
                 if blocked is not None:
@@ -418,7 +635,7 @@ def _placements(
                     )
                 continue
             # Admission first. Affinity is a tie-breaker, never a bypass.
-            warm = worker.has_model(task)
+            warm = not restarting and worker.has_model(task)
             rank = (
                 warm,
                 not plan.reclaim_mb,
@@ -427,7 +644,7 @@ def _placements(
                 -(reserved_mb.get(gpu_id, 0) / max(1, sample.memory_total)),
                 -sample.utilization,
                 -(
-                    plan.estimated_ms
+                    plan.completion_ms
                     or worker.profile(task, plan.batch_limit).get("execution_ms")
                     or float("inf")
                 ),
@@ -441,7 +658,16 @@ def _rank_by_cost(
 ) -> Placement | None:
     if not choices:
         return None
-    best_rank, best = max(choices, key=lambda c: c[0])
+    # Compare time per item so a singleton cannot beat an efficient batch
+    # on total duration alone. Incomplete profiles retain the
+    # conservative affinity order rather than assuming zero service time.
+    if all(plan.completion_ms is not None for _, plan in choices):
+        best_rank, best = max(
+            choices,
+            key=lambda c: (-(c[1].completion_ms or 0) / c[1].batch_limit, c[0]),
+        )
+    else:
+        best_rank, best = max(choices, key=lambda c: c[0])
     if not gpu_hourly_rates or len(choices) == 1:
         return best
     # Compare dollars per request only if every equally warm, equally
@@ -452,14 +678,10 @@ def _rank_by_cost(
         if rank[:3] != best_rank[:3]:
             continue
         rate = gpu_hourly_rates.get(plan.gpu_id)
-        if (
-            rate is None
-            or rate < 0
-            or not math.isfinite(rate)
-            or plan.estimated_ms is None
-        ):
+        duration = plan.completion_ms
+        if rate is None or rate < 0 or not math.isfinite(rate) or duration is None:
             return best
-        price = rate * plan.estimated_ms / (3_600_000 * plan.batch_limit)
+        price = rate * duration / (3_600_000 * plan.batch_limit)
         costs.append((price, rank, plan))
     if len({c[2].gpu_id for c in costs}) < 2:
         return best

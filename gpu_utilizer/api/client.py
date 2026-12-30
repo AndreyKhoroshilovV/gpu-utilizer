@@ -7,17 +7,29 @@ import json
 import os
 import re
 import time
-from contextlib import aclosing, closing, nullcontext
+from collections import Counter
+from contextlib import aclosing, closing, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from functools import update_wrapper
-from typing import Any, AsyncGenerator, Callable, Iterable, Iterator, TypeVar, cast
+from functools import partial, update_wrapper
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    AsyncGenerator,
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    TypeVar,
+    cast,
+)
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import grpc
 import httpx
 
+from ..artifacts import verify_artifact
 from ..models.task import (
     GPUTask,
     JobResult,
@@ -28,8 +40,11 @@ from ..models.task import (
 )
 from . import wire
 from .permissions import SUBMIT
-from .rpc_client import GrpcTransport, chunks
+from .rpc_client import GrpcTransport, checked_results, chunks
 from .v1 import jobs_pb2 as pb
+
+if TYPE_CHECKING:
+    from .cluster import Command, Reply
 
 DEFAULT_URL = "grpc://127.0.0.1:50051"
 
@@ -64,6 +79,37 @@ def _bucket(
         ]
 
 
+class _SubmissionPage(list[dict]):
+    """Retain the original idempotency keys alongside the exact message to send."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.message = pb.SubmissionBatch()
+
+
+def _submission_pages(batch: list[dict], *, rpc: bool) -> Iterator[list[dict]]:
+    if not rpc:
+        yield batch
+        return
+    page = _SubmissionPage()
+    size = 0
+    for item in batch:
+        job = wire.submission(item)
+        # Each repeated message contributes its own tag and length prefix.
+        width = pb.SubmissionBatch(jobs=[job]).ByteSize()
+        if width > wire.MESSAGE_BYTES:
+            raise RuntimeError("Single submission exceeds the gRPC message limit")
+        if size + width > wire.MESSAGE_BYTES:
+            yield page
+            page = _SubmissionPage()
+            size = 0
+        page.message.jobs.append(job)
+        page.append(item)
+        size += width
+    if page:
+        yield page
+
+
 def _payload(
     task: GPUTask, data: Any, client_id: str | None, callback_url: str | None = None
 ) -> dict:
@@ -77,10 +123,93 @@ def _body(response: httpx.Response) -> dict:
     return cast(dict, response.json())
 
 
-def _result(response: httpx.Response) -> JobResult | None:
-    if response.status_code == 404:
+def _receipt(reply: httpx.Response | pb.JobId | pb.Accepted) -> dict:
+    if isinstance(reply, pb.JobId):
+        return {"job_id": reply.job_id}
+    if isinstance(reply, pb.Accepted):
+        return {"job_ids": list(reply.job_ids), "error": reply.error}
+    return _body(reply)
+
+
+def _accept_page(accepted: list[str], reply: dict, expected: int) -> None:
+    ids = reply.get("job_ids") if isinstance(reply, dict) else None
+    if not isinstance(ids, list):
+        raise RuntimeError("Missing job IDs in batch response")
+    for index, job_id in enumerate(ids):
+        if index >= expected or not isinstance(job_id, str) or not job_id:
+            raise RuntimeError("Invalid job IDs in batch response")
+        # A key may intentionally resolve to the same job more than once.
+        accepted.append(job_id)
+    if reply.get("error"):
+        raise RuntimeError(reply["error"])
+    if len(ids) != expected:
+        raise RuntimeError(f"Expected {expected} job IDs, received {len(ids)}")
+
+
+def _retryable(exc: Exception, data: dict | list[dict]) -> bool:
+    # A lost response can mean a committed write. Only replay an identical
+    # page when Redis deduplicates every job, never a partial acceptance.
+    if not all(
+        entry["task"].get("idempotency_key")
+        for entry in (data if isinstance(data, list) else [data])
+    ):
+        return False
+    if isinstance(exc, grpc.RpcError):
+        return getattr(exc, "code", lambda: None)() in {
+            grpc.StatusCode.UNAVAILABLE,
+            grpc.StatusCode.DEADLINE_EXCEEDED,
+        }
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in {502, 504}
+    return isinstance(
+        exc,
+        (httpx.NetworkError, httpx.RemoteProtocolError, httpx.TimeoutException),
+    )
+
+
+def _retry_delay(attempt: int) -> float:
+    return min(1.0, 0.05 * 2 ** min(attempt, 5))
+
+
+def _legacy_endpoint(response: httpx.Response, *, single: bool = False) -> bool:
+    if response.status_code == 405:
+        return True
+    if response.status_code != 404:
+        return False
+    # A hidden job in multi-tenant mode is also a 404. Never downgrade a
+    # denied page to a series of per-job requests or persist that downgrade.
+    try:
+        body = response.json()
+    except ValueError:
+        return True
+    if not isinstance(body, dict):
+        return False
+    detail = body.get("detail")
+    return detail == "Not Found" or (single and detail == "No result available")
+
+
+def _checked_results(ids: list[str], rows: Iterable[JobResult]) -> list[JobResult]:
+    """Validate identities before exposing any row from a partial response."""
+    return checked_results(Counter(ids), rows)
+
+
+def _oversized_page(exc: grpc.RpcError) -> bool:
+    return (
+        getattr(exc, "code", lambda: None)() == grpc.StatusCode.RESOURCE_EXHAUSTED
+        and getattr(exc, "details", lambda: None)() == wire.RESULT_PAGE_LIMIT
+    )
+
+
+def _result(job_id: str, response: httpx.Response) -> JobResult | None:
+    if response.status_code == 404 and _legacy_endpoint(response, single=True):
         return None
-    return JobResult.model_validate(_body(response))
+    return _checked_results([job_id], [JobResult.model_validate(_body(response))])[0]
+
+
+def _cancelled(response: httpx.Response) -> bool:
+    if response.status_code == 404 and _legacy_endpoint(response):
+        return False
+    return bool(_body(response)["cancelled"])
 
 
 def _terminal(result: JobResult | None) -> bool:
@@ -91,6 +220,16 @@ def _terminal(result: JobResult | None) -> bool:
     return result.status == JobStatus.COMPLETED
 
 
+def _collect(
+    results: dict[str, JobResult], pending: dict[str, None], row: JobResult
+) -> None:
+    if row.job_id not in pending:
+        raise RuntimeError("Unexpected job ID in result page")
+    if _terminal(row):
+        results[row.job_id] = row
+        del pending[row.job_id]
+
+
 def _remaining(deadline: float) -> float:
     # Only durations cross the transport boundary. On Windows, monotonic()
     # can stay unchanged through multiple short polls.
@@ -98,6 +237,16 @@ def _remaining(deadline: float) -> float:
     if remaining <= 0:
         raise TimeoutError("Timed out waiting for job results")
     return remaining
+
+
+@contextmanager
+def _download_deadline(deadline: float) -> Generator[None, None, None]:
+    try:
+        yield
+    except (httpx.TimeoutException, grpc.RpcError):
+        _remaining(deadline)
+        raise
+    _remaining(deadline)
 
 
 def _artifact_path(url: str) -> str:
@@ -128,7 +277,12 @@ def _revoked(response: httpx.Response) -> bool:
 
 # The SDK exposes sync and async variants of each operation.
 class GPUUtilizer:
-    """Use gRPC by default and HTTP for explicit HTTP(S) URLs."""
+    """Use gRPC by default and HTTP for explicit HTTP(S) URLs.
+
+    max_retries bounds reconnects for interrupted result streams and retries
+    of transient submission errors. Writes require an explicit idempotency
+    key on every job in the request. Partial acceptance is reported directly.
+    """
 
     def __init__(
         self,
@@ -137,6 +291,8 @@ class GPUUtilizer:
         max_retries: int = 3,
         client_id: str | None = None,
         api_key: str | None = None,
+        *,
+        project_id: str | None = None,
     ):
         if base_url is None:
             base_url = os.getenv("GPU_UTIL_URL", DEFAULT_URL)
@@ -157,6 +313,8 @@ class GPUUtilizer:
             "timeout": timeout,
             "headers": {"Authorization": f"Bearer {api_key}"} if api_key else {},
         }
+        self.project_id = project_id
+        self._artifact_options(project_id)
         self._client: httpx.AsyncClient | None = None
         self._sync_client: httpx.Client | None = None
         self._legacy_results = False
@@ -205,8 +363,10 @@ class GPUUtilizer:
     async def _prepare(
         self, task: GPUTask, data: Any, callback_url: str | None = None
     ) -> dict:
+        if self.project_id is not None and task.project_id is None:
+            task = task.model_copy(update={"project_id": self.project_id})
         if isinstance(data, (bytes, bytearray)):
-            ref = await self.upload(bytes(data))
+            ref = await self.upload(bytes(data), project_id=task.project_id)
             task = task.model_copy(update={"input_url": ref})
             data = None
         return _payload(task, data, self.client_id, callback_url)
@@ -214,41 +374,64 @@ class GPUUtilizer:
     def _prepare_sync(
         self, task: GPUTask, data: Any, callback_url: str | None = None
     ) -> dict:
+        if self.project_id is not None and task.project_id is None:
+            task = task.model_copy(update={"project_id": self.project_id})
         if isinstance(data, (bytes, bytearray)):
-            ref = self.upload_sync(bytes(data))
+            ref = self.upload_sync(bytes(data), project_id=task.project_id)
             task = task.model_copy(update={"input_url": ref})
             data = None
         return _payload(task, data, self.client_id, callback_url)
+
+    def _submission_call(self, data: dict | list[dict], *, sync: bool) -> Callable:
+        """Prepare a single request or page once, including any artifact references."""
+        if self._rpc:
+            rpc = self._rpc.sync if sync else self._rpc.aio
+            if isinstance(data, _SubmissionPage):
+                return partial(rpc.SubmitBatch, data.message, **self._rpc.options())
+            if isinstance(data, list):
+                raise TypeError("Expected a prepared gRPC submission page")
+            return partial(rpc.Submit, wire.submission(data), **self._rpc.options())
+        http = self._sync if sync else self._async
+        path = "/jobs/batch" if isinstance(data, list) else "/jobs"
+        return partial(http.post, path, json=data)
+
+    async def _send(self, data: dict | list[dict]) -> dict:
+        call = self._submission_call(data, sync=False)
+        attempt = 0
+        while True:
+            try:
+                return _receipt(await call())
+            except (httpx.HTTPError, grpc.RpcError) as exc:
+                if attempt >= self.max_retries or not _retryable(exc, data):
+                    raise
+                await asyncio.sleep(_retry_delay(attempt))
+                attempt += 1
+
+    def _send_sync(self, data: dict | list[dict]) -> dict:
+        call = self._submission_call(data, sync=True)
+        attempt = 0
+        while True:
+            try:
+                return _receipt(call())
+            except (httpx.HTTPError, grpc.RpcError) as exc:
+                if attempt >= self.max_retries or not _retryable(exc, data):
+                    raise
+                time.sleep(_retry_delay(attempt))
+                attempt += 1
 
     async def submit(
         self, task: GPUTask, input_data: Any = None, callback_url: str | None = None
     ) -> str:
         """Enqueue one job and return its ID without waiting for execution."""
         data = await self._prepare(task, input_data, callback_url)
-        if self._rpc:
-            return cast(
-                str,
-                (
-                    await self._rpc.aio.Submit(
-                        wire.submission(data), **self._rpc.options()
-                    )
-                ).job_id,
-            )
-        return cast(str, _body(await self._async.post("/jobs", json=data))["job_id"])
+        return cast(str, (await self._send(data))["job_id"])
 
     def submit_sync(
         self, task: GPUTask, input_data: Any = None, callback_url: str | None = None
     ) -> str:
         """Enqueue one job from synchronous code and return its ID."""
         data = self._prepare_sync(task, input_data, callback_url)
-        if self._rpc:
-            return cast(
-                str,
-                (
-                    self._rpc.sync.Submit(wire.submission(data), **self._rpc.options())
-                ).job_id,
-            )
-        return cast(str, _body(self._sync.post("/jobs", json=data))["job_id"])
+        return cast(str, self._send_sync(data)["job_id"])
 
     async def submit_batch(
         self, tasks: list[GPUTask], input_data: list[Any] | None = None
@@ -258,22 +441,13 @@ class GPUUtilizer:
         try:
             for entries in _bucket(tasks, input_data):
                 batch = [await self._prepare(task, data) for task, data in entries]
-                if self._rpc:
-                    reply = await self._rpc.aio.SubmitBatch(
-                        pb.SubmissionBatch(
-                            jobs=[wire.submission(item) for item in batch]
-                        ),
-                        **self._rpc.options(),
-                    )
-                    accepted.extend(reply.job_ids)
-                    if reply.error:
-                        raise RuntimeError(reply.error)
-                    continue
-                result = _body(await self._async.post("/jobs/batch", json=batch))
-                accepted.extend(result["job_ids"])
-                if result.get("error"):
-                    raise RuntimeError(result["error"])
-        except (httpx.HTTPError, grpc.RpcError, RuntimeError) as exc:
+                for page in _submission_pages(batch, rpc=self._rpc is not None):
+                    _accept_page(accepted, await self._send(page), len(page))
+        except Exception as exc:
+            if not accepted and not isinstance(
+                exc, (httpx.HTTPError, grpc.RpcError, RuntimeError)
+            ):
+                raise
             raise SubmissionError(accepted, exc) from exc
         return accepted
 
@@ -285,22 +459,13 @@ class GPUUtilizer:
         try:
             for entries in _bucket(tasks, input_data):
                 batch = [self._prepare_sync(task, data) for task, data in entries]
-                if self._rpc:
-                    reply = self._rpc.sync.SubmitBatch(
-                        pb.SubmissionBatch(
-                            jobs=[wire.submission(item) for item in batch]
-                        ),
-                        **self._rpc.options(),
-                    )
-                    accepted.extend(reply.job_ids)
-                    if reply.error:
-                        raise RuntimeError(reply.error)
-                    continue
-                result = _body(self._sync.post("/jobs/batch", json=batch))
-                accepted.extend(result["job_ids"])
-                if result.get("error"):
-                    raise RuntimeError(result["error"])
-        except (httpx.HTTPError, grpc.RpcError, RuntimeError) as exc:
+                for page in _submission_pages(batch, rpc=self._rpc is not None):
+                    _accept_page(accepted, self._send_sync(page), len(page))
+        except Exception as exc:
+            if not accepted and not isinstance(
+                exc, (httpx.HTTPError, grpc.RpcError, RuntimeError)
+            ):
+                raise
             raise SubmissionError(accepted, exc) from exc
         return accepted
 
@@ -309,14 +474,14 @@ class GPUUtilizer:
     ) -> JobResult | None:
         """Read a terminal result, or return None while it is unavailable."""
         if self._rpc:
-            reply = await self._rpc.aio.GetResults(
-                pb.JobIds(job_ids=[job_id]), **self._rpc.options(timeout)
-            )
-            return wire.unpack_result(reply.results[0]) if reply.results else None
+            page = await self.get_results([job_id], timeout=timeout)
+            return page[0] if page else None
         return _result(
+            job_id,
             await self._async.get(
-                f"/jobs/{job_id}/result", timeout=timeout or self.timeout
-            )
+                f"/jobs/{quote(job_id, safe='')}/result",
+                timeout=self.timeout if timeout is None else timeout,
+            ),
         )
 
     def get_result_sync(
@@ -324,12 +489,14 @@ class GPUUtilizer:
     ) -> JobResult | None:
         """Look up a single result without waiting for completion."""
         if self._rpc:
-            reply = self._rpc.sync.GetResults(
-                pb.JobIds(job_ids=[job_id]), **self._rpc.options(timeout)
-            )
-            return wire.unpack_result(reply.results[0]) if reply.results else None
+            page = self.get_results_sync([job_id], timeout=timeout)
+            return page[0] if page else None
         return _result(
-            self._sync.get(f"/jobs/{job_id}/result", timeout=timeout or self.timeout)
+            job_id,
+            self._sync.get(
+                f"/jobs/{quote(job_id, safe='')}/result",
+                timeout=self.timeout if timeout is None else timeout,
+            ),
         )
 
     async def wait_for_result(
@@ -361,10 +528,23 @@ class GPUUtilizer:
         if not ids:
             return []
         if self._rpc:
-            reply = self._rpc.sync.GetResults(
-                pb.JobIds(job_ids=ids), **self._rpc.options(timeout)
+            deadline = time.perf_counter() + (
+                self.timeout if timeout is None else timeout
             )
-            return [wire.unpack_result(row) for row in reply.results]
+            try:
+                reply = self._rpc.sync.GetResults(
+                    pb.JobIds(job_ids=ids), **self._rpc.options(timeout)
+                )
+            except grpc.RpcError as exc:
+                if len(ids) == 1 or not _oversized_page(exc):
+                    raise
+            else:
+                return _checked_results(ids, map(wire.unpack_result, reply.results))
+            middle = len(ids) // 2
+            left = self.get_results_sync(ids[:middle], timeout=_remaining(deadline))
+            return left + self.get_results_sync(
+                ids[middle:], timeout=_remaining(deadline)
+            )
         response = self._sync.post(
             "/results",
             json=ids,
@@ -372,7 +552,7 @@ class GPUUtilizer:
             timeout=self._poll_timeout(wait, timeout),
         )
         response.raise_for_status()
-        return [JobResult.model_validate(row) for row in response.json()]
+        return _checked_results(ids, map(JobResult.model_validate, response.json()))
 
     async def get_results(
         self, ids: list[str], wait: float = 0, *, timeout: float | None = None
@@ -381,10 +561,23 @@ class GPUUtilizer:
         if not ids:
             return []
         if self._rpc:
-            reply = await self._rpc.aio.GetResults(
-                pb.JobIds(job_ids=ids), **self._rpc.options(timeout)
+            deadline = time.perf_counter() + (
+                self.timeout if timeout is None else timeout
             )
-            return [wire.unpack_result(row) for row in reply.results]
+            try:
+                reply = await self._rpc.aio.GetResults(
+                    pb.JobIds(job_ids=ids), **self._rpc.options(timeout)
+                )
+            except grpc.RpcError as exc:
+                if len(ids) == 1 or not _oversized_page(exc):
+                    raise
+            else:
+                return _checked_results(ids, map(wire.unpack_result, reply.results))
+            middle = len(ids) // 2
+            left = await self.get_results(ids[:middle], timeout=_remaining(deadline))
+            return left + await self.get_results(
+                ids[middle:], timeout=_remaining(deadline)
+            )
         response = await self._async.post(
             "/results",
             json=ids,
@@ -392,7 +585,7 @@ class GPUUtilizer:
             timeout=self._poll_timeout(wait, timeout),
         )
         response.raise_for_status()
-        return [JobResult.model_validate(row) for row in response.json()]
+        return _checked_results(ids, map(JobResult.model_validate, response.json()))
 
     def wait_for_results_sync(
         self, job_ids: list[str], timeout: float = 300, *, poll_interval: float = 0.1
@@ -402,90 +595,124 @@ class GPUUtilizer:
         results: dict[str, JobResult] = {}
         ids = list(dict.fromkeys(job_ids))
         for i in range(0, len(ids), 256):
-            page = ids[i : i + 256]
-            if not self._rpc:
-                while page:
-                    remaining = _remaining(deadline)
-                    # Older HTTP deployments only support individual result reads.
-                    if self._legacy_results:
-                        row = self.get_result_sync(
-                            page[0], min(remaining, self.timeout)
-                        )
-                        if row is None or not _terminal(row):
-                            time.sleep(min(poll_interval, _remaining(deadline)))
-                            continue
-                        results[row.job_id] = row
-                    else:
-                        try:
-                            ready = self.get_results_sync(
-                                page, min(30, remaining), timeout=remaining
-                            )
-                        except httpx.TimeoutException:
-                            _remaining(deadline)  # Keep earlier network errors intact.
+            pending = dict.fromkeys(ids[i : i + 256])
+            retries = 0
+            while pending:
+                remaining = _remaining(deadline)
+                page = list(pending)
+                if self._rpc:
+                    try:
+                        with closing(self._rpc.watch_sync(page, remaining)) as stream:
+                            for update in stream:
+                                _collect(results, pending, update)
+                                if not pending:
+                                    break
+                    except grpc.RpcError as exc:
+                        if (
+                            retries >= self.max_retries
+                            or getattr(exc, "code", lambda: None)()
+                            != grpc.StatusCode.UNAVAILABLE
+                        ):
                             raise
-                        except httpx.HTTPStatusError as exc:
-                            if exc.response.status_code not in (404, 405):
-                                raise
-                            self._legacy_results = True
-                            continue
-                        for result in ready:
-                            if _terminal(result):
-                                results[result.job_id] = result
-                    page = [jid for jid in page if jid not in results]
-                continue
-            remaining = _remaining(deadline)
-            with closing(self._rpc.watch_sync(page, remaining)) as stream:
-                for result in stream:
-                    _terminal(result)
-                    results[result.job_id] = result
+                    if pending:
+                        if retries >= self.max_retries:
+                            raise RuntimeError(
+                                "Result stream ended before all jobs finished"
+                            )
+                        retries += 1
+                        time.sleep(min(poll_interval, _remaining(deadline)))
+                    continue
+                try:
+                    if self._legacy_results:
+                        for jid in page:
+                            row = self.get_result_sync(
+                                jid, min(_remaining(deadline), self.timeout)
+                            )
+                            if row is not None:
+                                _collect(results, pending, row)
+                        if pending:
+                            time.sleep(min(poll_interval, _remaining(deadline)))
+                        continue
+                    ready = self.get_results_sync(
+                        page, min(30, remaining), timeout=remaining
+                    )
+                except httpx.TimeoutException:
+                    _remaining(deadline)  # Keep earlier network errors intact.
+                    raise
+                except httpx.HTTPStatusError as exc:
+                    if self._legacy_results or not _legacy_endpoint(exc.response):
+                        raise
+                    self._legacy_results = True
+                    continue
+                for row in ready:
+                    _collect(results, pending, row)
+            _remaining(deadline)
         return [results[jid] for jid in job_ids]
 
     async def wait_for_results(
         self, job_ids: list[str], timeout: float = 300, *, poll_interval: float = 0.1
     ) -> list[JobResult]:
-        """Async equivalent of wait_for_results_sync."""
+        """Wait for terminal jobs by pages under one deadline, preserving input order."""
         deadline = time.perf_counter() + timeout
         results: dict[str, JobResult] = {}
         ids = list(dict.fromkeys(job_ids))
         for i in range(0, len(ids), 256):
-            page = ids[i : i + 256]
-            if not self._rpc:
-                while page:
-                    remaining = _remaining(deadline)
-                    # Older HTTP deployments only support individual result reads.
+            pending = dict.fromkeys(ids[i : i + 256])
+            retries = 0
+            while pending:
+                remaining = _remaining(deadline)
+                page = list(pending)
+                if self._rpc:
+                    try:
+                        async with aclosing(self._rpc.watch(page, remaining)) as stream:
+                            async for update in stream:
+                                _collect(results, pending, update)
+                                if not pending:
+                                    break
+                    except grpc.RpcError as exc:
+                        if (
+                            retries >= self.max_retries
+                            or getattr(exc, "code", lambda: None)()
+                            != grpc.StatusCode.UNAVAILABLE
+                        ):
+                            raise
+                    if pending:
+                        if retries >= self.max_retries:
+                            raise RuntimeError(
+                                "Result stream ended before all jobs finished"
+                            )
+                        retries += 1
+                        await asyncio.sleep(min(poll_interval, _remaining(deadline)))
+                    continue
+                try:
                     if self._legacy_results:
-                        row = await self.get_result(
-                            page[0], min(remaining, self.timeout)
-                        )
-                        if row is None or not _terminal(row):
+                        async with asyncio.timeout(remaining):
+                            for jid in page:
+                                row = await self.get_result(
+                                    jid, min(_remaining(deadline), self.timeout)
+                                )
+                                if row is not None:
+                                    _collect(results, pending, row)
+                        if pending:
                             await asyncio.sleep(
                                 min(poll_interval, _remaining(deadline))
                             )
-                            continue
-                        results[row.job_id] = row
-                    else:
-                        try:
-                            ready = await self.get_results(
-                                page, min(30, remaining), timeout=remaining
-                            )
-                        except httpx.TimeoutException:
-                            _remaining(deadline)  # Keep earlier network errors intact.
-                            raise
-                        except httpx.HTTPStatusError as exc:
-                            if exc.response.status_code not in (404, 405):
-                                raise
-                            self._legacy_results = True
-                            continue
-                        for result in ready:
-                            if _terminal(result):
-                                results[result.job_id] = result
-                    page = [jid for jid in page if jid not in results]
-                continue
-            remaining = _remaining(deadline)
-            async with aclosing(self._rpc.watch(page, remaining)) as stream:
-                async for result in stream:
-                    _terminal(result)
-                    results[result.job_id] = result
+                        continue
+                    async with asyncio.timeout(remaining):
+                        ready = await self.get_results(
+                            page, min(30, remaining), timeout=remaining
+                        )
+                except httpx.TimeoutException:
+                    _remaining(deadline)  # Keep earlier network errors intact.
+                    raise
+                except httpx.HTTPStatusError as exc:
+                    if self._legacy_results or not _legacy_endpoint(exc.response):
+                        raise
+                    self._legacy_results = True
+                    continue
+                for row in ready:
+                    _collect(results, pending, row)
+            _remaining(deadline)
         return [results[jid] for jid in job_ids]
 
     async def submit_and_wait(
@@ -504,6 +731,25 @@ class GPUUtilizer:
         self, job_id: str, timeout: float = 300
     ) -> AsyncGenerator[dict, None]:
         """Subscribe to current state and progress, including the terminal state."""
+        deadline = time.perf_counter() + timeout
+        async with aclosing(self._job_events(job_id, timeout)) as stream:
+            while True:
+                # Never leave a timeout context active across a yield: a slow
+                # consumer must not be cancelled while processing an event.
+                try:
+                    async with asyncio.timeout(_remaining(deadline)):
+                        event = await anext(stream)
+                except StopAsyncIteration:
+                    return
+                except grpc.aio.AioRpcError as exc:
+                    if exc.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+                        raise TimeoutError("Timed out waiting for job events") from exc
+                    raise
+                yield event
+
+    async def _job_events(
+        self, job_id: str, timeout: float
+    ) -> AsyncGenerator[dict, None]:
         if self._rpc:
             call = self._rpc.aio.WatchJob(
                 pb.JobId(job_id=job_id), **self._rpc.options(timeout)
@@ -593,17 +839,33 @@ class GPUUtilizer:
             _body(await self._async.post(f"/admin/gpus/{gpu_id}/resume"))["resumed"]
         )
 
-    async def get_job_info(self, job_id: str) -> dict:
+    async def get_job_info(self, job_id: str, *, timeout: float | None = None) -> dict:
         """Read the current job state, including progress and retry information."""
         if self._rpc:
-            return cast(dict, await self._rpc.document("Info", pb.JobId(job_id=job_id)))
-        return _body(await self._async.get(f"/jobs/{job_id}"))
+            reply = await self._rpc.aio.Info(
+                pb.JobId(job_id=job_id), **self._rpc.options(timeout)
+            )
+            return cast(dict, json.loads(reply.json))
+        return _body(
+            await self._async.get(
+                f"/jobs/{quote(job_id, safe='')}",
+                timeout=self.timeout if timeout is None else timeout,
+            )
+        )
 
-    def get_job_info_sync(self, job_id: str) -> dict:
+    def get_job_info_sync(self, job_id: str, *, timeout: float | None = None) -> dict:
         """Read a job's current state without awaiting its result."""
         if self._rpc:
-            return cast(dict, self._rpc.document_sync("Info", pb.JobId(job_id=job_id)))
-        return _body(self._sync.get(f"/jobs/{job_id}"))
+            reply = self._rpc.sync.Info(
+                pb.JobId(job_id=job_id), **self._rpc.options(timeout)
+            )
+            return cast(dict, json.loads(reply.json))
+        return _body(
+            self._sync.get(
+                f"/jobs/{quote(job_id, safe='')}",
+                timeout=self.timeout if timeout is None else timeout,
+            )
+        )
 
     async def get_history(self, job_id: str) -> list[dict]:
         """Fetch the recorded state transitions of a job."""
@@ -613,7 +875,9 @@ class GPUUtilizer:
             )
         return cast(
             list[dict],
-            _body(await self._async.get(f"/jobs/{job_id}/history"))["history"],
+            _body(await self._async.get(f"/jobs/{quote(job_id, safe='')}/history"))[
+                "history"
+            ],
         )
 
     def get_history_sync(self, job_id: str) -> list[dict]:
@@ -623,7 +887,8 @@ class GPUUtilizer:
                 list[dict], self._rpc.document_sync("History", pb.JobId(job_id=job_id))
             )
         return cast(
-            list[dict], _body(self._sync.get(f"/jobs/{job_id}/history"))["history"]
+            list[dict],
+            _body(self._sync.get(f"/jobs/{quote(job_id, safe='')}/history"))["history"],
         )
 
     async def get_group(self, group_id: str) -> list[dict]:
@@ -704,7 +969,10 @@ class GPUUtilizer:
                 ).job_id,
             )
         return cast(
-            str, _body(await self._async.post(f"/jobs/{job_id}/retry"))["job_id"]
+            str,
+            _body(await self._async.post(f"/jobs/{quote(job_id, safe='')}/retry"))[
+                "job_id"
+            ],
         )
 
     def retry_dead_sync(self, job_id: str) -> str:
@@ -716,7 +984,10 @@ class GPUUtilizer:
                     self._rpc.sync.Retry(pb.JobId(job_id=job_id), **self._rpc.options())
                 ).job_id,
             )
-        return cast(str, _body(self._sync.post(f"/jobs/{job_id}/retry"))["job_id"])
+        return cast(
+            str,
+            _body(self._sync.post(f"/jobs/{quote(job_id, safe='')}/retry"))["job_id"],
+        )
 
     async def cancel_job(self, job_id: str) -> bool:
         """Cancel a single job without stopping its schedule."""
@@ -729,8 +1000,8 @@ class GPUUtilizer:
                     )
                 ).changed,
             )
-        response = await self._async.delete(f"/jobs/{job_id}")
-        return response.status_code != 404 and _body(response)["cancelled"]
+        response = await self._async.delete(f"/jobs/{quote(job_id, safe='')}")
+        return _cancelled(response)
 
     def cancel_job_sync(self, job_id: str) -> bool:
         """Request cancellation of one job."""
@@ -743,8 +1014,8 @@ class GPUUtilizer:
                     )
                 ).changed,
             )
-        response = self._sync.delete(f"/jobs/{job_id}")
-        return response.status_code != 404 and _body(response)["cancelled"]
+        response = self._sync.delete(f"/jobs/{quote(job_id, safe='')}")
+        return _cancelled(response)
 
     async def cancel_schedule(self, job_id: str) -> bool:
         """Stop future executions of a recurring job."""
@@ -774,48 +1045,81 @@ class GPUUtilizer:
             )
         return cast(bool, _body(self._sync.delete(f"/schedules/{job_id}"))["cancelled"])
 
-    async def upload(self, data: bytes) -> str:
+    def _artifact_options(self, project_id: str | None) -> dict[str, Any]:
+        """Set the project on this transfer only. Batch items may differ."""
+        key = self.project_id if project_id is None else project_id
+        opts = self._rpc.options() if self._rpc else {}
+        if key is not None:
+            if (
+                not key
+                or not key.isascii()
+                or not key.isprintable()
+                or key != key.strip()
+            ):
+                raise ValueError(
+                    "Artifact project must be printable ASCII without outer whitespace"
+                )
+            if self._rpc:
+                opts["metadata"] += (("x-gpu-project-id", key),)
+            else:
+                opts["headers"] = {"x-gpu-project-id": key}
+        return opts
+
+    async def upload(self, data: bytes, *, project_id: str | None = None) -> str:
         """Upload binary input and return an artifact URL."""
+        opts = self._artifact_options(project_id)
         if self._rpc:
             return cast(
                 str,
-                (await self._rpc.aio.Upload(chunks(data), **self._rpc.options())).url,
+                (await self._rpc.aio.Upload(chunks(data), **opts)).url,
             )
         return cast(
-            str, _body(await self._async.post("/artifacts", content=data))["url"]
+            str,
+            _body(await self._async.post("/artifacts", content=data, **opts))["url"],
         )
 
-    def upload_sync(self, data: bytes) -> str:
+    def upload_sync(self, data: bytes, *, project_id: str | None = None) -> str:
         """Store binary input and return its artifact URL."""
+        opts = self._artifact_options(project_id)
         if self._rpc:
-            return cast(
-                str, (self._rpc.sync.Upload(chunks(data), **self._rpc.options())).url
-            )
-        return cast(str, _body(self._sync.post("/artifacts", content=data))["url"])
+            return cast(str, (self._rpc.sync.Upload(chunks(data), **opts)).url)
+        return cast(
+            str, _body(self._sync.post("/artifacts", content=data, **opts))["url"]
+        )
 
-    async def download(self, url: str) -> bytes:
+    async def download(
+        self, url: str, *, project_id: str | None = None, timeout: float | None = None
+    ) -> bytes:
         """Read the bytes referenced by an artifact URL."""
+        opts = self._artifact_options(project_id)
+        if timeout is not None:
+            opts["timeout"] = timeout
         if self._rpc:
             _artifact_path(url)
-            stream = self._rpc.aio.Download(pb.Artifact(url=url), **self._rpc.options())
+            stream = self._rpc.aio.Download(pb.Artifact(url=url), **opts)
             data = bytearray()
             async for part in stream:
                 data.extend(part.data)
-            return bytes(data)
-        return (await self._async.get(_artifact_path(url))).raise_for_status().content
+            return verify_artifact(url, bytes(data))
+        response = await self._async.get(_artifact_path(url), **opts)
+        return verify_artifact(url, response.raise_for_status().content)
 
-    def download_sync(self, url: str) -> bytes:
+    def download_sync(
+        self, url: str, *, project_id: str | None = None, timeout: float | None = None
+    ) -> bytes:
         """Fetch an artifact from the server synchronously."""
+        opts = self._artifact_options(project_id)
+        if timeout is not None:
+            opts["timeout"] = timeout
         if self._rpc:
             _artifact_path(url)
-            stream = self._rpc.sync.Download(
-                pb.Artifact(url=url), **self._rpc.options()
-            )
+            stream = self._rpc.sync.Download(pb.Artifact(url=url), **opts)
             data = bytearray()
             for part in stream:
                 data.extend(part.data)
-            return bytes(data)
-        return self._sync.get(_artifact_path(url)).raise_for_status().content
+            return verify_artifact(url, bytes(data))
+        response = self._sync.get(_artifact_path(url), **opts)
+        return verify_artifact(url, response.raise_for_status().content)
 
     async def get_status(self) -> SystemStatus:
         """Read the current aggregate status of the queue and agents."""
@@ -837,6 +1141,56 @@ class GPUUtilizer:
         if self._rpc:
             return cast(dict, await self._rpc.document(method, pb.Empty()))
         return _body(await self._async.get(path))
+
+    async def manage(self, command: Command[Reply]) -> Reply:
+        """Run a typed administration command from gpu_utilizer.api.cluster."""
+        return command.parse(await self.cluster(command.operation, **command.payload()))
+
+    def manage_sync(self, command: Command[Reply]) -> Reply:
+        """Synchronous counterpart of manage()."""
+        return command.parse(self.cluster_sync(command.operation, **command.payload()))
+
+    async def cluster(self, operation: str = "status", **payload: Any) -> dict:
+        """Run an administrative query or a named resource control."""
+        if not re.fullmatch(r"[a-z-]+", operation):
+            raise ValueError("Invalid cluster operation")
+        if self._rpc:
+            return cast(
+                dict,
+                await self._rpc.document(
+                    "Cluster",
+                    pb.ClusterRequest(
+                        operation=operation, payload_json=wire.encode(payload)
+                    ),
+                ),
+            )
+        return cast(
+            dict,
+            (await self._async.post("/cluster/" + operation, json=payload))
+            .raise_for_status()
+            .json(),
+        )
+
+    def cluster_sync(self, operation: str = "status", **payload: Any) -> dict:
+        """Synchronous counterpart of cluster()."""
+        if not re.fullmatch(r"[a-z-]+", operation):
+            raise ValueError("Invalid cluster operation")
+        if self._rpc:
+            return cast(
+                dict,
+                self._rpc.document_sync(
+                    "Cluster",
+                    pb.ClusterRequest(
+                        operation=operation, payload_json=wire.encode(payload)
+                    ),
+                ),
+            )
+        return cast(
+            dict,
+            self._sync.post("/cluster/" + operation, json=payload)
+            .raise_for_status()
+            .json(),
+        )
 
     async def get_agents(self) -> list[dict]:
         """List agents with active leases."""
@@ -1023,9 +1377,9 @@ class GPUUtilizer:
         except httpx.HTTPError:
             return False
 
-    def job(self, job_id: str) -> Job:
+    def job(self, job_id: str, *, project_id: str | None = None) -> Job:
         """Bind an existing job ID to this client."""
-        return Job(job_id, self)
+        return Job(job_id, self, project_id)
 
 
 @dataclass(frozen=True)
@@ -1034,6 +1388,7 @@ class Job:
 
     job_id: str
     client: GPUUtilizer | None = None
+    project_id: str | None = None
 
     def _connection(self) -> GPUUtilizer | nullcontext[GPUUtilizer]:
         return nullcontext(self.client) if self.client else GPUUtilizer()
@@ -1045,19 +1400,54 @@ class Job:
 
     def get(self, timeout: float = 300) -> Any:
         """Resolve the job to its returned value or artifact bytes."""
+        deadline = time.perf_counter() + timeout
         with self._connection() as client:
             result = client.wait_for_result_sync(self.job_id, timeout)
-            if result.result_url and result.result_url.startswith("artifact://"):
-                return client.download_sync(result.result_url)
-            return result.result_data
+            return self._value(client, result, deadline)
 
     async def aget(self, timeout: float = 300) -> Any:
         """Await the returned value and download binary output if present."""
+        deadline = time.perf_counter() + timeout
         async with self._connection() as client:
             result = await client.wait_for_result(self.job_id, timeout)
-            if result.result_url and result.result_url.startswith("artifact://"):
-                return await client.download(result.result_url)
+            return await self._avalue(client, result, deadline)
+
+    def _value(self, client: GPUUtilizer, result: JobResult, deadline: float) -> Any:
+        if not result.result_url or not result.result_url.startswith("artifact://"):
             return result.result_data
+        with _download_deadline(deadline):
+            project = self.project_id
+            # A handle opened from an arbitrary ID may refer to a different
+            # project. Multi-tenant servers always require authentication.
+            if project is None and (client.api_key or client.project_id):
+                info = client.get_job_info_sync(
+                    self.job_id, timeout=min(client.timeout, _remaining(deadline))
+                )
+                project = info.get("project_id")
+            return client.download_sync(
+                result.result_url,
+                project_id=project,
+                timeout=min(client.timeout, _remaining(deadline)),
+            )
+
+    async def _avalue(
+        self, client: GPUUtilizer, result: JobResult, deadline: float
+    ) -> Any:
+        if not result.result_url or not result.result_url.startswith("artifact://"):
+            return result.result_data
+        async with asyncio.timeout(_remaining(deadline)):
+            with _download_deadline(deadline):
+                project = self.project_id
+                if project is None and (client.api_key or client.project_id):
+                    info = await client.get_job_info(
+                        self.job_id, timeout=min(client.timeout, _remaining(deadline))
+                    )
+                    project = info.get("project_id")
+                return await client.download(
+                    result.result_url,
+                    project_id=project,
+                    timeout=min(client.timeout, _remaining(deadline)),
+                )
 
     def info(self) -> dict:
         """Read current progress and execution state."""
@@ -1089,7 +1479,9 @@ class Job:
     def retry(self) -> Job:
         """Return a handle for a replay of this failed job."""
         with self._connection() as client:
-            return Job(client.retry_dead_sync(self.job_id), self.client)
+            return Job(
+                client.retry_dead_sync(self.job_id), self.client, self.project_id
+            )
 
 
 class JobGroup(list[Job]):
@@ -1117,38 +1509,42 @@ class JobGroup(list[Job]):
 
     def get(self, timeout: float = 300) -> list[Any]:
         """Resolve group results in input order under one shared deadline."""
+        deadline = time.perf_counter() + timeout
         with nullcontext(self.client) if self.client else GPUUtilizer() as client:
             results = client.wait_for_results_sync(
                 [job.job_id for job in self], timeout
             )
             return [
-                (
-                    client.download_sync(r.result_url)
-                    if r.result_url and r.result_url.startswith("artifact://")
-                    else r.result_data
-                )
-                for r in results
+                job._value(client, result, deadline)
+                for job, result in zip(self, results, strict=True)
             ]
 
     async def aget(self, timeout: float = 300) -> list[Any]:
         """Await group results in input order under one shared deadline."""
+        deadline = time.perf_counter() + timeout
         async with nullcontext(self.client) if self.client else GPUUtilizer() as client:
             results = await client.wait_for_results(
                 [job.job_id for job in self], timeout
             )
             return [
-                (
-                    await client.download(r.result_url)
-                    if r.result_url and r.result_url.startswith("artifact://")
-                    else r.result_data
-                )
-                for r in results
+                await job._avalue(client, result, deadline)
+                for job, result in zip(self, results, strict=True)
             ]
 
 
 def _normalize(options: dict) -> dict:
     aliases = {"retries": "max_retries", "memory_mb": "memory_estimate"}
     return {aliases.get(k, k): v for k, v in options.items()}
+
+
+def _owner_scope(options: dict, client: GPUUtilizer | None) -> list:
+    project = options.get("project_id")
+    if project is None and client:
+        project = client.project_id
+    scope = [options.get("team_id"), project, options.get("user_id")]
+    if options.get("tenant_id") is not None:
+        scope.insert(0, options["tenant_id"])
+    return scope
 
 
 @dataclass(frozen=True)
@@ -1200,17 +1596,21 @@ class HandlerSubmission:
     def delay(self, input_data: Any = None, **options: Any) -> Job:
         """Enqueue the handler and return immediately with a job handle."""
         with nullcontext(self.client) if self.client else GPUUtilizer() as client:
+            task = self._input_task(options, input_data)
             return Job(
-                client.submit_sync(self._input_task(options, input_data), input_data),
+                client.submit_sync(task, input_data),
                 self.client,
+                task.project_id or client.project_id,
             )
 
     async def adelay(self, input_data: Any = None, **options: Any) -> Job:
         """Submit the handler using the asynchronous transport."""
         async with nullcontext(self.client) if self.client else GPUUtilizer() as client:
+            task = self._input_task(options, input_data)
             return Job(
-                await client.submit(self._input_task(options, input_data), input_data),
+                await client.submit(task, input_data),
                 self.client,
+                task.project_id or client.project_id,
             )
 
     def perform_in(self, seconds: float, input_data: Any = None, **options: Any) -> Job:
@@ -1232,7 +1632,7 @@ class HandlerSubmission:
         # A retry of an interrupted map must find the same group as its prefix.
         group = options.get("group_id")
         if not group:
-            scope = [options.get(k) for k in ("team_id", "project_id", "user_id")]
+            scope = _owner_scope(options, self.client)
             scope.extend([options.get("queue", "default"), key])
             group = str(uuid5(NAMESPACE_URL, json.dumps(scope)) if key else uuid4())
         tasks = [
@@ -1248,7 +1648,14 @@ class HandlerSubmission:
         ]
         with nullcontext(self.client) if self.client else GPUUtilizer() as client:
             ids = client.submit_batch_sync(tasks, data)
-        return JobGroup(group, (Job(j, self.client) for j in ids), self.client)
+        return JobGroup(
+            group,
+            (
+                Job(j, self.client, task.project_id or client.project_id)
+                for j, task in zip(ids, tasks, strict=True)
+            ),
+            self.client,
+        )
 
 
 Handler = TypeVar("Handler", bound=Callable)
@@ -1276,7 +1683,7 @@ class Pipeline:
         key = opts.pop("idempotency_key", None)
         group = opts.pop("group_id", None)
         if not group:
-            scope = [opts.get(k) for k in ("team_id", "project_id", "user_id")]
+            scope = _owner_scope({**self.steps[0].defaults, **opts}, self._connection())
             group = str(
                 uuid5(NAMESPACE_URL, json.dumps(["pipeline", *scope, key]))
                 if key
@@ -1302,41 +1709,39 @@ class Pipeline:
         """Submit dependent stages and return a handle to the last job."""
         bound = self._connection()
         ids: list[str] = []
+        project = None
         with nullcontext(bound) if bound else GPUUtilizer() as client:
             try:
                 for step, stage in self._plan(options):
                     if ids:
                         stage.update(depends_on=[ids[-1]], input_from=ids[-1])
-                    ids.append(
-                        client.submit_sync(
-                            step.build_task(stage), None if ids else input_data
-                        )
-                    )
+                    task = step.build_task(stage)
+                    project = task.project_id or client.project_id
+                    ids.append(client.submit_sync(task, None if ids else input_data))
             except Exception as exc:
                 if ids:
                     raise SubmissionError(ids, exc) from exc
                 raise
-        return Job(ids[-1], bound)
+        return Job(ids[-1], bound, project)
 
     async def adelay(self, input_data: Any = None, **options: Any) -> Job:
         """Register all dependency edges asynchronously and return the final job."""
         bound = self._connection()
         ids: list[str] = []
+        project = None
         async with nullcontext(bound) if bound else GPUUtilizer() as client:
             try:
                 for step, stage in self._plan(options):
                     if ids:
                         stage.update(depends_on=[ids[-1]], input_from=ids[-1])
-                    ids.append(
-                        await client.submit(
-                            step.build_task(stage), None if ids else input_data
-                        )
-                    )
+                    task = step.build_task(stage)
+                    project = task.project_id or client.project_id
+                    ids.append(await client.submit(task, None if ids else input_data))
             except Exception as exc:
                 if ids:
                     raise SubmissionError(ids, exc) from exc
                 raise
-        return Job(ids[-1], bound)
+        return Job(ids[-1], bound, project)
 
 
 class _TaskCallable:

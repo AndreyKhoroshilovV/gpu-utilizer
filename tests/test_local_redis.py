@@ -117,3 +117,24 @@ async def test_private_redis_env(monkeypatch, process):
         monkeypatch.setenv(name, "parent-private")
     async with local_redis.temporary_redis():
         assert "parent-private" not in spawn.call_args.kwargs["env"].values()
+
+
+async def test_temporary_server_that_never_responds_is_reaped(monkeypatch, process):
+    import asyncio
+    from types import SimpleNamespace
+
+    child, _ = process
+    monkeypatch.setattr(
+        local_redis,
+        "asyncio",
+        SimpleNamespace(
+            sleep=asyncio.sleep,
+            to_thread=asyncio.to_thread,
+            timeout=lambda _: asyncio.timeout(0),
+        ),
+    )
+    with pytest.raises(RuntimeError, match="did not become ready"):
+        async with local_redis.temporary_redis():
+            pytest.fail("unresponsive Redis must not be handed to the caller")
+    child.terminate.assert_called_once()
+    child.wait.assert_called_once()

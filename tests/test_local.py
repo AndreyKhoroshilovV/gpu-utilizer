@@ -1,17 +1,20 @@
 """Local admission, lifecycle and job handles without a Redis server."""
 
+import asyncio
 import gc
 import os
+import sys
 import threading
 import time
 import weakref
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from gpu_utilizer import gpu, handlers, local
+from gpu_utilizer import gpu, handlers, local, local_tuning
 from gpu_utilizer.local_tuning import Device
 
 
@@ -52,6 +55,38 @@ def test_order_compatibility_and_metadata(tmp_path):
     gpu.shutdown()
     assert not list(tmp_path.iterdir())
     assert jobs[0].get() == ("cpu", 3, 1)
+
+
+@pytest.mark.parametrize("old_peak,expected_mb", [(0, 3), (10, 1)])
+def test_async_handler_waits_for_device_before_measuring_peak(
+    monkeypatch, old_peak, expected_mb
+):
+    mib = 1024**2
+    cuda = Mock()
+    cuda.device.return_value = nullcontext()
+    cuda.is_available.return_value = cuda.is_initialized.return_value = True
+    cuda.memory_allocated.side_effect = [mib, 2 * mib]
+    cuda.max_memory_allocated.side_effect = [
+        old_peak * mib,
+        max(old_peak * mib, 3 * mib + 1),
+    ]
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(local, "discover_devices", lambda: [Device(1, 3, 512, 1024)])
+
+    @gpu(batch_size=2)
+    async def predict(rows):
+        await asyncio.sleep(0)
+        assert gpu.device() == "cuda:1"
+        cuda.current_stream.assert_not_called()
+        return [v * 2 for v in rows]
+
+    jobs = predict.map([2, 4])
+    assert jobs.get(timeout=5) == [4, 8]
+    cuda.device.assert_called_once_with(1)
+    cuda.current_stream.assert_called_once_with(1)
+    cuda.current_stream.return_value.synchronize.assert_called_once()
+    assert all(job.result().peak_memory_mb == expected_mb for job in jobs)
+    assert local.current_device() is None
 
 
 def test_tensor_shapes_and_mapping_keys():
@@ -177,6 +212,126 @@ async def test_multiple_readers_and_cancellation():
     assert running.get() == 3
 
 
+@pytest.mark.integration
+def test_timed_out_reader_releases_its_loop_while_other_threads_wait():
+    finish = threading.Event()
+    waiting = threading.Barrier(3, timeout=3)
+
+    @gpu
+    def hold(value):
+        assert finish.wait(6)
+        return value
+
+    job = hold.delay(41)
+
+    async def timeout_reader():
+        loop = weakref.ref(asyncio.get_running_loop())
+        with pytest.raises(TimeoutError):
+            await job.aget(0.005)
+        return loop
+
+    async def reader():
+        pending = asyncio.create_task(job.aget(4))
+        await asyncio.sleep(0)
+        waiting.wait()
+        return await pending
+
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            loop = pool.submit(asyncio.run, timeout_reader()).result(2)
+            gc.collect()
+            assert loop() is None
+            readers = [pool.submit(asyncio.run, reader()) for _ in range(2)]
+            waiting.wait()
+        finally:
+            finish.set()
+        assert [f.result(2) for f in readers] == [41, 41]
+
+
+def test_async_loader_objects_are_rejected_before_model_cache_registration():
+    class AsyncLoader:
+        async def __call__(self):
+            return "async"
+
+    with pytest.raises(TypeError, match="synchronous"):
+        gpu(loader=AsyncLoader())
+
+
+@pytest.mark.integration
+async def test_ready_local_group_can_be_polled_with_zero_timeout():
+    @gpu(batch_size=2)
+    def echo(values):
+        return values
+
+    jobs = echo.map([1, 2])
+    assert jobs.get(timeout=3) == [1, 2]
+    assert await jobs.aget(timeout=0) == [1, 2]
+
+
+@pytest.mark.integration
+async def test_repeated_readers_never_raise_the_same_exception():
+    class FalsyFailure(RuntimeError):
+        def __bool__(self):
+            return False
+
+    @gpu
+    def fail(_):
+        raise FalsyFailure("failed")
+
+    job = await fail.adelay(1)
+    with pytest.raises(FalsyFailure) as first:
+        await job.aget(3)
+    with pytest.raises(FalsyFailure) as second:
+        job.get(0)
+    assert first.value is not second.value
+    assert job.info()["status"] == "failed"
+
+
+@pytest.mark.integration
+async def test_group_failure_detaches_other_waiters_and_keeps_job_running():
+    finish = threading.Event()
+
+    @gpu(concurrency=2)
+    def choose(value):
+        if not value:
+            raise RuntimeError("handler failed")
+        assert finish.wait(5)
+        return value
+
+    jobs = choose.map([0, 1])
+    try:
+        before = asyncio.all_tasks()
+        with pytest.raises(RuntimeError, match="handler failed"):
+            await jobs.aget(3)
+        assert not (asyncio.all_tasks() - before)
+    finally:
+        finish.set()
+    assert await jobs[1].aget(3) == 1
+
+
+@pytest.mark.integration
+def test_cancelled_tail_releases_capacity_while_another_job_is_running(monkeypatch):
+    entered, finish = threading.Event(), threading.Event()
+    monkeypatch.setattr(local, "_LIMIT", 2)
+
+    @gpu(concurrency=1)
+    def hold(value):
+        entered.set()
+        assert finish.wait(5)
+        return value
+
+    active = hold.delay(0)
+    try:
+        assert entered.wait(2)
+        queued = hold.map([1, 2])
+        assert queued[1].cancel()
+        replacement = hold.delay(3)
+        assert gpu.status()["queued"] == 2
+    finally:
+        finish.set()
+    assert [job.get(2) for job in (active, queued[0], replacement)] == [0, 1, 3]
+
+
 def test_priority_and_shutdown_drain():
     entered, finish = threading.Event(), threading.Event()
     order = []
@@ -223,6 +378,52 @@ def test_errors_do_not_kill_workers_or_replay():
     assert gpu.status()["failed"] == 5
 
 
+def test_oom_isolates_shapes_and_expires_after_one_minute(monkeypatch):
+    now = 0.0
+    monkeypatch.setattr(local_tuning, "monotonic", lambda: now)
+    failed = False
+
+    @gpu(batch_size=8, concurrency=2, max_batch_wait_ms=0)
+    def infer(rows):
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise MemoryError("out of memory")
+        return [len(rows)] * len(rows)
+
+    large = SimpleNamespace(shape=(4096,), dtype="fp32")
+    small = SimpleNamespace(shape=(512,), dtype="fp32")
+    first = infer.map([large] * 8)
+    with pytest.raises(MemoryError):
+        first.get(timeout=2)
+    assert infer.map([small] * 8).get(timeout=2) == [8] * 8
+    for options in (
+        {"version": "next"},
+        {"batch_key": "wide"},
+        {"tags": {"precision": "fp16"}},
+        {"tags": {"shape": "4096"}},
+        {"tags": {"dtype": "int8"}},
+    ):
+        assert infer.map([large] * 8, **options).get(timeout=2) == [8] * 8
+    now = 59.999
+    assert infer.map([large] * 8).get(timeout=2) == [4] * 8
+    now = 60.0
+    assert infer.map([large] * 8).get(timeout=2) == [8] * 8
+    assert gpu.status()["failed"] == 8
+
+
+def test_local_profiles_bound_distinct_shapes_and_touch_recent_entries(monkeypatch):
+    monkeypatch.setattr(local, "_MAX_PROFILES", 3)
+
+    @gpu
+    def identity(value):
+        return value
+
+    for shape in ("A", "B", "C", "A", "D"):
+        assert identity.delay(0, batch_key=shape).get(timeout=2) == 0
+    assert [row["batch_key"] for row in gpu.status()["profiles"]] == ["C", "A", "D"]
+
+
 def test_handler_cannot_deadlock_own_queue():
     @gpu
     def recurse(value):
@@ -249,14 +450,29 @@ def test_explicit_bounds_and_unsupported_server_options(monkeypatch):
     assert not gpu.status()["running"]
 
 
-def test_multiple_devices_and_concurrent_model_load(monkeypatch):
+@pytest.fixture
+def two_devices(monkeypatch):
     monkeypatch.setattr(local, "_device_context", lambda index: nullcontext())
-    monkeypatch.setattr(
-        local,
-        "discover_devices",
-        lambda: [Device(0, 4, 4096, 8192, 30), Device(1, 8, 4096, 8192, 10)],
-    )
+    devices = [Device(0, 4, 4096, 8192, 30), Device(1, 8, 4096, 8192, 10)]
+    monkeypatch.setattr(local, "discover_devices", lambda: devices)
     monkeypatch.setattr(local, "_torch_memory", lambda *a, **k: (0, 0))
+    return devices
+
+
+def test_oom_on_one_device_does_not_reduce_another_device(two_devices):
+    @gpu(batch_size=8, max_batch_wait_ms=0)
+    def infer(rows):
+        if gpu.device() == "cuda:1" and len(rows) > 4:
+            raise MemoryError("out of memory")
+        return [len(rows)] * len(rows)
+
+    with pytest.raises(MemoryError):
+        infer.map(range(8)).get(timeout=2)
+    two_devices.pop()
+    assert infer.map(range(8)).get(timeout=2) == [8] * 8
+
+
+def test_multiple_devices_and_concurrent_model_load(two_devices):
     barrier = threading.Barrier(4, timeout=4)
     loads = []
 
@@ -265,7 +481,7 @@ def test_multiple_devices_and_concurrent_model_load(monkeypatch):
         time.sleep(0.01)
         return gpu.device()
 
-    @gpu(loader=load, concurrency=2)
+    @gpu(loader=load, concurrency=4)
     def predict(model, value):
         barrier.wait()
         assert model == gpu.device()
@@ -276,6 +492,80 @@ def test_multiple_devices_and_concurrent_model_load(monkeypatch):
     )
     assert sorted(loads) == ["cuda:0", "cuda:1"]
     assert len(gpu.status()["models"]) == 2
+
+
+def test_one_call_serializes_different_shapes_across_devices(two_devices):
+    started, release = threading.Event(), threading.Event()
+
+    @gpu(concurrency=1)
+    def predict(row):
+        started.set()
+        assert release.wait(5)
+        return len(row)
+
+    @gpu
+    def other(value):
+        return value
+
+    first = predict.delay([1])
+    try:
+        assert started.wait(2)
+        second = predict.delay([2, 3])
+        # A later job can pass the blocked handler on the other device.
+        assert other.delay(1).get(timeout=2) == 1
+        assert second.info()["status"] == "queued"
+    finally:
+        release.set()
+    assert [first.get(timeout=2), second.get(timeout=2)] == [1, 2]
+
+
+@pytest.mark.parametrize("concurrency", [None, "auto"])
+def test_implicit_limits_allow_one_call_per_device(two_devices, concurrency):
+    barrier = threading.Barrier(2, timeout=3)
+
+    @gpu(concurrency=concurrency)
+    def where(value):
+        barrier.wait()
+        return gpu.device()
+
+    assert sorted(where.map([1, 2]).get(timeout=5)) == ["cuda:0", "cuda:1"]
+
+
+def test_inflight_limit_splits_batch_across_devices(two_devices):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    @gpu(batch_size=3, max_concurrent_batches=2, max_inflight_jobs=5)
+    def infer(rows):
+        calls.append((gpu.device(), len(rows)))
+        if len(calls) == 2:
+            started.set()
+        assert release.wait(5)
+        return rows
+
+    jobs = infer.map(range(8))
+    try:
+        assert started.wait(2)
+        assert sorted(n for _, n in calls) == [2, 3]
+        assert {device for device, _ in calls} == {"cuda:0", "cuda:1"}
+        assert [row["status"] for row in jobs.info()].count("running") == 5
+    finally:
+        release.set()
+    assert jobs.get(timeout=3) == list(range(8))
+
+
+def test_inflight_slots_released_after_handler_failure():
+    @gpu(batch_size=8, max_concurrent_batches=1, max_inflight_jobs=3)
+    def infer(rows):
+        if rows[0] < 0:
+            raise ValueError("invalid input")
+        return [len(rows)] * len(rows)
+
+    with pytest.raises(ValueError, match="invalid input"):
+        infer.map([-1] * 3).get(timeout=2)
+    assert infer.map(range(7)).get(timeout=2) == [3] * 6 + [1]
+    assert infer.map(range(4), max_inflight_jobs=2).get(timeout=2) == [2] * 4
+    assert infer.map(range(4), max_inflight_jobs=6).get(timeout=2) == [3] * 3 + [1]
 
 
 def test_active_reservations_consume_vram_once(monkeypatch):
@@ -330,6 +620,222 @@ def test_memory_reservation_includes_cold_weights(monkeypatch):
     assert group[0].result().batch_size == 2
     assert not group[0].result().model_cache_hit
     assert group[-1].result().model_cache_hit
+
+
+@pytest.mark.integration
+def test_local_cache_protects_active_weights_and_reserves_restores(monkeypatch):
+    devices = [Device(0, 0, 1024, 2048)]
+    monkeypatch.setattr(local, "_device_context", lambda index: nullcontext())
+    monkeypatch.setattr(local, "discover_devices", lambda: devices)
+    monkeypatch.setattr(local, "_torch_memory", lambda *a, **k: (0, 0))
+    monkeypatch.setenv("MODEL_CACHE_MB", "512")
+    monkeypatch.setenv("MODEL_CPU_CACHE_MB", "1024")
+    entered, finish = threading.Event(), threading.Event()
+    moves = []
+
+    class Model:
+        def to(self, target):
+            moves.append(target)
+            return self
+
+    @gpu(model="one", loader=Model, memory=64, model_memory_mb=512)
+    def first(model, block):
+        if block:
+            entered.set()
+            assert finish.wait(5)
+        return "one"
+
+    @gpu(model="two", loader=Model, memory=64, model_memory_mb=512)
+    def second(model, value):
+        return value
+
+    assert first.delay(False).get(timeout=3) == "one"
+    running = first.delay(True)
+    assert entered.wait(3)
+    try:
+        queued = second.delay("two")
+        # This invocation needs to displace the active model.
+        with pytest.raises(TimeoutError):
+            queued.get(timeout=0.1)
+        assert not moves
+    finally:
+        finish.set()
+    assert running.get(timeout=3) == "one"
+    assert queued.get(timeout=3) == "two"
+    assert moves == ["cpu"]
+    # A cached CPU copy cannot run in 575 MiB, even though its input fits.
+    devices[0] = Device(0, 0, 575, 2048)
+    with pytest.raises(MemoryError):
+        first.delay(False).get(timeout=3)
+    devices[0] = Device(0, 0, 576, 2048)
+    assert first.delay(False).get(timeout=3) == "one"
+    assert moves == ["cpu", "cpu", "cuda:0"]
+
+
+@pytest.mark.integration
+def test_cancel_head_during_placement_releases_model_capacity(monkeypatch):
+    monkeypatch.setenv("MODEL_CACHE_MB", "8")
+    placing, resume = threading.Event(), threading.Event()
+    place = local._Runtime._place
+
+    def pause_after_placement(runtime, req):
+        plan = place(runtime, req)
+        if req.value == 1:
+            placing.set()
+            assert resume.wait(5)
+        return plan
+
+    monkeypatch.setattr(local._Runtime, "_place", pause_after_placement)
+
+    @gpu(model="one", loader=lambda: 1, model_memory_mb=8, batch_size=2)
+    def first(model, rows):
+        return [model + v for v in rows]
+
+    @gpu(model="two", loader=lambda: 2, model_memory_mb=8)
+    def second(model, value):
+        return model + value
+
+    group = first.map([1, 2])
+    try:
+        assert placing.wait(3)
+        assert group[0].cancel()
+    finally:
+        resume.set()
+    assert group[1].get(timeout=3) == 3
+    with pytest.raises(CancelledError):
+        group[0].get(timeout=1)
+    assert second.delay(10).get(timeout=3) == 12
+    assert gpu.status()["failed"] == 0
+
+
+@pytest.mark.integration
+def test_local_start_failure_does_not_enqueue_invisible_jobs(monkeypatch):
+    calls = []
+
+    @gpu(concurrency=1)
+    def process(value):
+        calls.append(value)
+        return value
+
+    start = threading.Thread.start
+    attempts = 0
+
+    def fail_second(thread):
+        nonlocal attempts
+        if thread.name == "gpu-local":
+            attempts += 1
+            if attempts == 2:
+                raise RuntimeError("thread limit")
+        start(thread)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(threading.Thread, "start", fail_second)
+        with pytest.raises(RuntimeError, match="thread limit"):
+            process.map([1, 2, 3])
+    assert process.delay(4).get(timeout=3) == 4
+    gpu.shutdown()
+    assert calls == [4]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("copyable", [True, False])
+def test_handler_with_unprintable_exception_cannot_strand_its_batch(copyable):
+    class BrokenError(RuntimeError):
+        def __str__(self):
+            raise ValueError("lost diagnostic data")
+
+        def __copy__(self):
+            if not copyable:
+                raise TypeError("cannot copy diagnostic data")
+            return BrokenError()
+
+    @gpu(batch_size=3, concurrency=1)
+    def process(rows):
+        if 0 in rows:
+            raise BrokenError()
+        return rows
+
+    jobs = process.map([0, 1, 2])
+    for job in jobs:
+        with pytest.raises(RuntimeError) as caught:
+            job.get(timeout=2)
+        if copyable:
+            assert type(caught.value) is BrokenError
+        else:
+            assert "BrokenError" in str(caught.value)
+    assert gpu.status()["failed"] == 3
+    assert process.map([3, 4, 5]).get(timeout=2) == [3, 4, 5]
+
+
+@pytest.mark.integration
+def test_eviction_and_loader_failure_release_local_variant_owners(monkeypatch):
+    monkeypatch.setenv("MODEL_CACHE_MB", "8")
+    fail = False
+
+    def load():
+        if fail:
+            raise ValueError("bad checkpoint")
+        return 2
+
+    @gpu(model="bounded", loader=load, model_memory_mb=8)
+    def process(model, value):
+        return model * value
+
+    for version in range(12):
+        assert (
+            process.delay(version, version=str(version)).get(timeout=2) == 2 * version
+        )
+    fail = True
+    with pytest.raises(ValueError, match="bad checkpoint"):
+        process.delay(0, version="invalid").get(timeout=2)
+    fail = False
+    assert process.delay(3, version="last").get(timeout=2) == 6
+    assert local._runtime
+    cache = local._runtime.models[None]
+    assert set(cache.owners) == set(cache.entries) == {("bounded", "last", "")}
+
+
+@pytest.mark.integration
+def test_status_can_read_cache_while_another_version_finishes_loading(monkeypatch):
+    entered, finish, running = threading.Event(), threading.Event(), threading.Event()
+    loads = 0
+
+    def load():
+        nonlocal loads
+        loads += 1
+        if loads == 2:
+            entered.set()
+            assert finish.wait(5)
+        return loads
+
+    @gpu(loader=load, model="two-versions")
+    def process(model, value):
+        if model == 2:
+            running.set()
+        return model + value
+
+    assert process.delay(1, version="first").get(timeout=3) == 2
+    assert local._runtime
+    graphs = local._runtime.models[None].graphs
+    original = graphs.used
+
+    def load_during_snapshot(owner=None):
+        # Force the second entry to be inserted between two snapshot reads.
+        if threading.current_thread() is threading.main_thread():
+            finish.set()
+            assert running.wait(3)
+        return original(owner)
+
+    monkeypatch.setattr(graphs, "used", load_during_snapshot)
+    writing = process.delay(2, version="second")
+    try:
+        assert entered.wait(3)
+        snapshot = gpu.status()
+        assert snapshot["models"]["cpu"][0]["version"] == "first"
+    finally:
+        finish.set()
+    assert writing.get(timeout=3) == 4
+    assert len(gpu.status()["models"]["cpu"]) == 2
 
 
 def test_auto_probes_use_real_work():

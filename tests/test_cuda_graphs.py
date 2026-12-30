@@ -10,6 +10,7 @@ import pytest
 
 from gpu_utilizer.handlers import TaskContext, gpu_task
 from gpu_utilizer.models.task import GPUTask
+from gpu_utilizer.models.worker import reclaimable_model_mb
 from gpu_utilizer.workers.runtime import Runtime, _PinnedPool
 
 
@@ -121,6 +122,7 @@ def test_unsupported_capture_recovers_and_bypasses(torch_gpu: Any) -> None:
 
 
 @pytest.mark.gpu
+@pytest.mark.integration
 def test_pipeline_transfer_and_replay(torch_gpu: Any, tmp_path: Path) -> None:
     """Run the staged input pipeline through a replayable model."""
     torch = torch_gpu
@@ -140,7 +142,9 @@ def test_pipeline_transfer_and_replay(torch_gpu: Any, tmp_path: Path) -> None:
     def run(ctx: TaskContext, x: Any) -> list[float]:
         count.append(ctx.job_id)
         with torch.inference_mode():
-            net = ctx.model(loader=lambda: torch.nn.ReLU().cuda().eval())
+            net = ctx.model(
+                loader=lambda: torch.nn.ReLU().cuda().eval(), pin=True, memory_mb=1
+            )
             assert x.is_cuda and x.shape == (2, 4)
             return list(ctx.cuda_graph(net, x).sum(1).tolist())
 
@@ -154,6 +158,19 @@ def test_pipeline_transfer_and_replay(torch_gpu: Any, tmp_path: Path) -> None:
         assert meta["transfer_seconds"] > 0 and meta["gpu_seconds"] > 0
         assert meta["cuda_graph_captures"] == 1 and meta["cuda_graph_replays"] == 3
         assert runtime.pool.stream != torch.cuda.current_stream()
+        # A real capture is disposable even when its weights are pinned
+        # and requested by the next batch.
+        (snapshot,) = meta["models"]
+        graph_mb = reclaimable_model_mb(snapshot, protect=True)
+        assert graph_mb > 0 and graph_mb == snapshot["cuda_graph_mb"]
+        freed, after = runtime.execute(("evict", graph_mb, ("relu", "latest", "")))
+        assert freed == ("freed", graph_mb)
+        (resident,) = after["models"]
+        assert resident["memory_mb"] == 1 and resident["pinned"]
+        assert not resident["on_cpu"] and not resident["cuda_graph_mb"]
+        again, next_meta = runtime.execute(("run", "graph.pipeline", items))
+        assert again == reply and next_meta["model_loads"] == 0
+        assert next_meta["cuda_graph_captures"] == 1
     finally:
         runtime.cpu.shutdown()
         runtime.models.graphs.release()

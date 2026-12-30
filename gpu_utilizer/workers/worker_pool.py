@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
@@ -11,7 +12,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..models.task import GPUTask, JobResult, JobStatus
-from ..models.worker import GPUInfo, WorkerInfo, WorkerStatus, has_telemetry
+from ..models.worker import (
+    GPUInfo,
+    WorkerInfo,
+    WorkerPhase,
+    WorkerStatus,
+    has_telemetry,
+)
+from ..utils.cleanup import finish_cleanup
 from ..utils.devices import mig_selector
 from .context_manager import CUDAContextManager
 from .gpu_worker import GPUWorker
@@ -41,6 +49,7 @@ class WorkerPool:
         scale_down_threshold: float = 5,
         auto_scaling: bool = True,
         *,
+        model_idle_timeout_seconds: float | None = None,
         worker_prefix: str = "worker",
         handler_modules: list[str] | None = None,
         runtime_config: dict | None = None,
@@ -52,11 +61,13 @@ class WorkerPool:
         self.gpu_ids = list(gpu_ids)
         self.mig_uuid = mig_selector(mig_uuid, self.gpu_ids)
         self.strict_telemetry = strict_telemetry
+        self.allow_cpu_fallback = not strict_telemetry and not self.mig_uuid
         self.draining_gpus: set[int] = set()
         self.progress_callback: Callable[[str, float, str], Awaitable[bool]] | None = (
             None
         )
         self._startup_mb = 0
+        self.startup_seconds: dict[int, float] = {}
         self.workers_per_gpu = workers_per_gpu
         self.max_workers = (
             max_workers if max_workers is not None else workers_per_gpu * len(gpu_ids)
@@ -69,6 +80,14 @@ class WorkerPool:
         self.auto_scaling = auto_scaling
         self.scale_up_threshold = max(1, scale_up_threshold)
         self.scale_down_threshold = max(0.0, scale_down_threshold)
+        if model_idle_timeout_seconds is not None and (
+            model_idle_timeout_seconds < 0
+            or not math.isfinite(model_idle_timeout_seconds)
+        ):
+            raise ValueError(
+                "model_idle_timeout_seconds must be finite and non-negative"
+            )
+        self.model_idle_timeout_seconds = model_idle_timeout_seconds
         self.worker_timeout = worker_timeout
         self.max_contexts_per_gpu = max_contexts_per_gpu
         self.worker_prefix = worker_prefix
@@ -81,12 +100,15 @@ class WorkerPool:
         self.workers: dict[str, GPUWorker] = {}
         self.worker_assignments: dict[str, list[int]] = {}
         self.idle_workers: list[str] = []
-        self.busy_workers: dict[str, GPUTask] = {}
+        # A None reservation belongs to idle model maintenance.
+        self.busy_workers: dict[str, GPUTask | None] = {}
         self.worker_last_activity: dict[str, float] = {}
         self.next_worker_id = 0
         self.is_running = False
         self.monitor_task: asyncio.Task | None = None
+        self._lifecycle = asyncio.Lock()
         self._scale_lock = asyncio.Lock()
+        self._restart_targets: dict[int, int] = {}
         self._manual_target: int | None = None
         self.retired_metrics: Counter[str] = Counter()
         self.retired_model_events: deque[dict[str, Any]] = deque(maxlen=256)
@@ -102,6 +124,10 @@ class WorkerPool:
 
     async def start(self) -> None:
         """Start the initial workers and the health monitor."""
+        async with self._lifecycle:
+            await self._start()
+
+    async def _start(self) -> None:
         if self.is_running:
             return
         self.is_running = True
@@ -113,16 +139,25 @@ class WorkerPool:
             )
             async with self._scale_lock:
                 await self._resize(initial)
+            if not self.is_running:
+                return
             self.monitor_task = asyncio.create_task(
                 self._monitor_loop(), name="gpu-worker-health"
             )
         except BaseException:
-            await self.stop()
+            await self._stop()
             raise
 
     async def stop(self) -> None:
         """Stop the monitor and shut down all owned processes."""
+        async with self._lifecycle:
+            await self._stop()
+
+    async def _stop(self) -> None:
         self.is_running = False
+        await finish_cleanup(asyncio.create_task(self._shutdown()))
+
+    async def _shutdown(self) -> None:
         if self.monitor_task:
             self.monitor_task.cancel()
             await asyncio.gather(self.monitor_task, return_exceptions=True)
@@ -135,6 +170,7 @@ class WorkerPool:
             self.worker_assignments.clear()
             self.busy_workers.clear()
             self.worker_last_activity.clear()
+            self._restart_targets.clear()
             self.context_manager.cleanup_all()
 
     def gpu_info(self) -> dict[int, GPUInfo]:
@@ -188,6 +224,7 @@ class WorkerPool:
             return None
         wid = f"{self.worker_prefix}_{gpu_id}_{self.next_worker_id}"
         self.next_worker_id += 1
+        started = time.perf_counter()
         worker = GPUWorker(
             handler_modules=self.handler_modules,
             runtime_config=self.runtime_config,
@@ -209,6 +246,11 @@ class WorkerPool:
         except BaseException:
             await worker.stop()
             raise
+        # Include interpreter launch, handler registration and startup weights.
+        seconds = time.perf_counter() - started
+        self.startup_seconds[gpu_id] = (
+            0.75 * self.startup_seconds.get(gpu_id, seconds) + 0.25 * seconds
+        )
         self._startup_mb = max(
             self._startup_mb,
             sum(
@@ -221,6 +263,10 @@ class WorkerPool:
         self.worker_assignments[wid] = [gpu_id]
         self.idle_workers.append(wid)
         self.update_worker_activity(wid)
+        if gpu_id in self._restart_targets:
+            self.stats["worker_restarts"] += 1
+            if self._count(gpu_id) >= self._restart_targets[gpu_id]:
+                del self._restart_targets[gpu_id]
         return wid
 
     async def _remove_worker(self, wid: str) -> bool:
@@ -261,7 +307,8 @@ class WorkerPool:
             }
         self.worker_assignments.pop(wid)
         self.worker_last_activity.pop(wid)
-        await worker.stop()
+        # The worker is no longer reachable through stop() after deregistration.
+        await finish_cleanup(asyncio.create_task(worker.stop()))
         return True
 
     async def _resize(self, count: int, candidates: list[int] | None = None) -> None:
@@ -291,6 +338,7 @@ class WorkerPool:
         if gpu_id not in self.gpu_ids or not 0 <= n <= self.max_workers:
             raise ValueError("Invalid GPU or target worker count")
         async with self._scale_lock:
+            self._restart_targets.pop(gpu_id, None)
             while self._count(gpu_id) > n:
                 idle = [
                     wid
@@ -314,6 +362,7 @@ class WorkerPool:
         if not 0 <= target_count <= self.max_workers:
             raise ValueError(f"Worker count must be between 0 and {self.max_workers}")
         async with self._scale_lock:
+            self._restart_targets.clear()
             self._manual_target = target_count
             await self._resize(target_count)
 
@@ -378,23 +427,82 @@ class WorkerPool:
 
     async def _check_scale_down(self) -> None:
         now = time.monotonic()
-        for wid in sorted(self.idle_workers, key=self.worker_last_activity.__getitem__):
+        retire_after = self.scale_down_threshold * 60
+        idle = sorted(self.idle_workers, key=self.worker_last_activity.__getitem__)
+        # Retire extra replicas before dropping the last slot on a device.
+        covered = {self.worker_assignments[w][0] for w in self.busy_workers}
+        last = set()
+        for wid in reversed(idle):
+            gpu = self.worker_assignments[wid][0]
+            if gpu not in covered:
+                covered.add(gpu)
+                last.add(wid)
+        for wid in sorted(idle, key=last.__contains__):
+            if not self.is_running or not self.auto_scaling:
+                return
             if len(self.workers) <= self.min_workers:
                 break
-            if self.worker_assignments[wid][0] in self.draining_gpus:
+            gpu = self.worker_assignments[wid][0]
+            if gpu in self.draining_gpus:
                 continue
-            if (
-                now - self.worker_last_activity.get(wid, now)
-                >= self.scale_down_threshold * 60
-            ):
-                await self._remove_worker(wid)
+            if now - self.worker_last_activity[wid] < retire_after:
+                continue
+            # A younger sibling on another GPU may still be inside its grace
+            # period. Postpone retirement if the floor can cover this device.
+            if wid in last and len(covered) <= self.min_workers:
+                continue
+            if await self._remove_worker(wid) and wid in last:
+                covered.discard(gpu)
+
+        timeout = self.model_idle_timeout_seconds
+        if timeout is None:
+            timeout = retire_after / 2
+        if timeout and any(
+            now - self.worker_last_activity[wid] >= timeout for wid in self.idle_workers
+        ):
+            await self._cool_idle_models(idle, now - timeout)
+
+    async def _cool_idle_models(self, idle: list[str], cutoff: float) -> None:
+        """Release weights while preserving process and GPU context ownership."""
+        automatic = self.model_idle_timeout_seconds is None
+        # Keep the most recently used warm copy on each GPU by default.
+        # An explicit timeout also applies to the minimum pool.
+        warm = Counter(
+            self.worker_assignments[wid][0]
+            for wid, worker in self.workers.items()
+            if worker.phase == WorkerPhase.WARM
+        )
+        for wid in idle:
+            if not self.is_running or not self.auto_scaling:
+                return
+            if wid not in self.idle_workers or self.worker_last_activity[wid] > cutoff:
+                continue
+            gpu = self.worker_assignments[wid][0]
+            if automatic and (warm[gpu] <= 1 or warm.total() <= self.min_workers):
+                continue
+            worker = self.workers[wid]
+            if worker.phase != WorkerPhase.WARM or not self._can_reserve(wid):
+                continue
+            # Do not refresh last activity here. Cooling must not postpone
+            # process retirement or allow a claim during the child exchange.
+            self.idle_workers.remove(wid)
+            self.busy_workers[wid] = None
+            try:
+                await worker.cool_down()
+            except Exception:
+                logger.warning("Could not unload idle models on %s", wid, exc_info=True)
+            finally:
+                del self.busy_workers[wid]
+                if self.is_running:
+                    self.idle_workers.append(wid)
+            if worker.phase != WorkerPhase.WARM:
+                warm[gpu] -= 1
 
     def update_worker_activity(self, worker_id: str) -> None:
         """Refresh the last activity timestamp of an active worker."""
         self.worker_last_activity[worker_id] = time.monotonic()
 
-    def reserve(self, worker_id: str, task: GPUTask) -> bool:
-        """Reserve an idle process for a pending dispatch."""
+    def _can_reserve(self, worker_id: str) -> bool:
         if not self.is_running or worker_id not in self.idle_workers:
             return False
         if self.workers[worker_id].status != WorkerStatus.IDLE:
@@ -410,6 +518,12 @@ class WorkerPool:
                 or not any(has_telemetry(s) for s in self.workers[worker_id].gpu_info)
             ):
                 return False
+        return True
+
+    def reserve(self, worker_id: str, task: GPUTask) -> bool:
+        """Reserve an idle process for a pending dispatch."""
+        if not self._can_reserve(worker_id):
+            return False
         self.idle_workers.remove(worker_id)
         self.busy_workers[worker_id] = task
         self.update_worker_activity(worker_id)
@@ -417,10 +531,10 @@ class WorkerPool:
 
     def release(self, worker_id: str) -> None:
         """Return a reserved worker to the idle pool."""
-        if (
-            self.busy_workers.pop(worker_id, None) is not None
-            and worker_id in self.workers
-        ):
+        if self.busy_workers.get(worker_id) is None:
+            return
+        del self.busy_workers[worker_id]
+        if self.is_running and worker_id in self.workers:
             self.update_worker_activity(worker_id)
             self.idle_workers.append(worker_id)
 
@@ -432,7 +546,7 @@ class WorkerPool:
         attempts: dict[str, str] | None = None,
     ) -> list[JobResult]:
         """Run jobs on an existing reservation and verify the returned IDs."""
-        if worker_id not in self.busy_workers:
+        if self.busy_workers.get(worker_id) is None:
             raise RuntimeError("Worker must be reserved before execution")
         worker = self.workers[worker_id]
         callback = self.progress_callback
@@ -507,6 +621,12 @@ class WorkerPool:
     async def _check_worker_health(self) -> None:
         now = datetime.now(timezone.utc)
         for wid, worker in list(self.workers.items()):
+            # The heartbeat samples the host in the parent and can stay fresh
+            # after an idle child has exited and lost all resident models.
+            if wid in self.idle_workers and not worker.task_process.is_alive():
+                logger.warning("Idle child exited for %s", wid)
+                await self.restart_worker(wid, only_if_dead=True)
+                continue
             hb = worker.get_info().last_heartbeat
             # Legacy workers emitted naive UTC. Never interpret it as local time.
             if hb and hb.tzinfo is None:
@@ -514,15 +634,30 @@ class WorkerPool:
             if hb and (now - hb).total_seconds() > 60:
                 logger.warning("Stale worker heartbeat for %s", wid)
                 await self.restart_worker(wid)
+        # A transient warmup failure must not permanently shrink a static pool.
+        if self._restart_targets:
+            async with self._scale_lock:
+                for gpu_id in list(self._restart_targets):
+                    if self.is_running and len(self.workers) < self.max_workers:
+                        await self._create_single_worker(gpu_id)
 
-    async def restart_worker(self, worker_id: str) -> None:
+    async def restart_worker(
+        self, worker_id: str, *, only_if_dead: bool = False
+    ) -> None:
         """Replace a failed worker while preserving its device assignment."""
         async with self._scale_lock:
-            if worker_id in self.idle_workers:
+            if self.is_running and worker_id in self.idle_workers:
+                # Dispatch can respawn and warm the process while a health
+                # probe is waiting for the scale lock.
+                if only_if_dead and self.workers[worker_id].task_process.is_alive():
+                    return
                 gpu_id = self.worker_assignments[worker_id][0]
+                if gpu_id in self.draining_gpus:
+                    return
+                self._restart_targets.setdefault(gpu_id, self._count(gpu_id))
                 await self._remove_worker(worker_id)
-                if await self._create_single_worker(gpu_id):
-                    self.stats["worker_restarts"] += 1
+                if self.is_running:
+                    await self._create_single_worker(gpu_id)
             # For a busy process the execution deadline is authoritative.
             # Killing and retrying it here would race its result commit.
 
@@ -554,6 +689,7 @@ class WorkerPool:
             "max_workers": self.max_workers,
             "scale_up_threshold": self.scale_up_threshold,
             "scale_down_threshold": self.scale_down_threshold,
+            "model_idle_timeout_seconds": self.model_idle_timeout_seconds,
             "worker_idle_times": {
                 w: round((time.monotonic() - self.worker_last_activity[w]) / 60, 2)
                 for w in self.idle_workers

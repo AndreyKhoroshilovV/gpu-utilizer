@@ -15,7 +15,6 @@ authors = [
 ]
 keywords = ["gpu", "cuda", "queue", "scheduler", "ml", "deep-learning"]
 classifiers = [
-    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
@@ -48,6 +47,9 @@ Documentation = "https://github.com/AndreyKhoroshilovV/gpu-utilizer#quick-start"
 Issues = "https://github.com/AndreyKhoroshilovV/gpu-utilizer/issues"
 
 [project.optional-dependencies]
+aws = ["boto3>=1.35,<2"]
+gcp = ["google-cloud-compute>=1.20,<2"]
+kubernetes = ["kubernetes>=30,<40"]
 cinderx = [
     "cinderx==2026.12.21.0; python_full_version >= '3.14.5' and python_version < '3.16'",
 ]
@@ -80,11 +82,10 @@ dev = [
     "grpcio-tools==1.86.0",  # regenerate the gRPC contract
     "pytest>=7.3.0",
     "pytest-asyncio>=0.21.0",
+    "hypothesis>=6.120,<7",
     "httpx2>=2.18.1",  # Starlette TestClient
     "fakeredis>=2.42.0",
     "lupa>=2.8",  # Lua scripting in fakeredis
-    "black>=26.12.0",
-    "isort>=5.12.0",
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "ruff>=0.17.8",
@@ -132,30 +133,6 @@ explicit = true
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }]
 torchvision = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }]
-
-[tool.black]
-line-length = 88
-target-version = ['py311']
-include = '\.pyi?$'
-extend-exclude = '''
-/(
-  # directories
-  \.eggs
-  | \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | build
-  | dist
-)/
-'''
-
-[tool.isort]
-profile = "black"
-multi_line_output = 3
-line_length = 88
-known_first_party = ["gpu_utilizer"]
 
 [tool.mypy]
 exclude = ['gpu_utilizer/api/v1/jobs_pb2']
@@ -211,6 +188,8 @@ module = [
 ignore_missing_imports = true
 
 [tool.coverage.run]
+# Use the same paths when combining Windows CUDA and Linux CPU runs.
+relative_files = true
 source = ["gpu_utilizer"]
 omit = ["*/gpu_utilizer/api/v1/jobs_pb2*.py"]
 concurrency = ["multiprocessing", "thread"]
@@ -219,13 +198,14 @@ parallel = true
 
 [tool.coverage.report]
 precision = 1
-fail_under = 90
+fail_under = 98
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
 python_functions = ["test_*"]
 addopts = [
+    "--hypothesis-seed=30702026",
     "--strict-markers",
     "--strict-config",
     "--verbose",

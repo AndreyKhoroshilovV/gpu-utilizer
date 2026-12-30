@@ -52,10 +52,13 @@ $("theme").addEventListener("click", () => {
 });
 
 const links = [...document.querySelectorAll("nav a")];
+const jobsOnly = () => access.tenant_mode === "multi_tenant" && !access.can_admin;
+const clusterActive = () => access.can_admin && access.can_view_cluster && location.hash === "#cluster";
 function trackSection() {
-    const current = links.findLast(link => $(link.hash.slice(1)).getBoundingClientRect().top <= 135) || links[0];
+    const visible = links.filter(link => !link.hidden && link.id !== "cluster-link");
+    const current = visible.findLast(link => $(link.hash.slice(1)).getBoundingClientRect().top <= 135) || visible[0];
     const end = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
-    const target = end && window.scrollY > 0 ? links.at(-1) : current;
+    const target = clusterActive() ? $("cluster-link") : end && window.scrollY > 0 ? visible.at(-1) : current;
     if (target.hasAttribute("aria-current")) return;
     links.forEach(link => link.removeAttribute("aria-current"));
     target.setAttribute("aria-current", "location");
@@ -129,6 +132,7 @@ function leaveDashboard(path) {
     watch?.abort();
     document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
     $("overview").hidden = true;
+    $("cluster").hidden = true;
     location.replace(path);
 }
 
@@ -136,7 +140,9 @@ function setAccess(account) {
     if (leaving) return;
     // Another tab may have replaced our session. Never carry data or dialogs across accounts.
     if (access.method && (access.method !== account.method || access.subject !== account.subject ||
-        access.can_manage_keys !== account.can_manage_keys || access.scopes.join() !== account.scopes.join())) {
+        access.can_manage_keys !== account.can_manage_keys || access.scopes.join() !== account.scopes.join() ||
+        access.tenant_mode !== account.tenant_mode || access.can_view_cluster !== account.can_view_cluster ||
+        JSON.stringify(access.project_ids) !== JSON.stringify(account.project_ids))) {
         return leaveDashboard("/");
     }
     access = account;
@@ -147,6 +153,19 @@ function setAccess(account) {
     $("manage-keys").hidden = !account.can_manage_keys;
     $("submit-job").hidden = !account.can_submit;
     $("dead").hidden = !account.can_admin;
+    $("search-group").hidden = account.can_use_groups === false;
+    for (const link of links) {
+        if (link.id === "cluster-link") link.hidden = !account.can_admin || !account.can_view_cluster;
+        else link.hidden = jobsOnly() && link.hash !== "#job-list";
+    }
+    for (const node of document.querySelectorAll("#overview > :not(#job-list)")) node.hidden = jobsOnly();
+    const projects = account.project_ids || [];
+    const selector = $("job-project");
+    $("project-label").hidden = selector.disabled = !projects.length;
+    if (projects.length && !selector.options.length) {
+        selector.replaceChildren(...projects.map(id => new Option(id, id)));
+    }
+    updateView();
 }
 
 async function responseFor(url, method = "GET", data = null, signal = undefined) {
@@ -213,6 +232,16 @@ function gauge(title, value, percent, cls) {
     track.max = 100;
     track.value = percent;
     return [metric(title, value), track];
+}
+
+function workerState(worker) {
+    const status = badge(worker.status);
+    const phases = {
+        cold: "No process", initialized: "Worker initialized", cuda_ready: "CUDA ready",
+        warm: "Models loaded", active: "Executing",
+    };
+    const phase = phases[worker.phase];
+    return phase && worker.worker_type !== "llm" ? [status, " · ", t(phase)] : status;
 }
 
 const badge = status => element("span", t(status), "badge " + status);
@@ -314,6 +343,7 @@ function render(status, settings, relocalizing = false) {
     currentSettings = settings;
     const complete = Object.values(status.queue_stats).reduce((n, q) => n + q.completed_count, 0);
     const eta = metrics.eta_seconds;
+    const p95 = metrics.latency_ms?.p95, wait = metrics.queue_latency_ms?.p95;
     const duration = eta == null ? "—" : eta < 60 ? fmt(eta, 1) + " " + t("s") :
         eta < 3600 ? fmt(eta / 60, 1) + " " + t("min") : fmt(eta / 3600, 1) + " " + t("h");
     $("totals").replaceChildren(
@@ -322,19 +352,21 @@ function render(status, settings, relocalizing = false) {
         card(t("Throughput"), fmt(status.throughput, 2) + " /" + t("s"), t("{count} completed", {count: complete}), "pulse"),
         card(t("Queued"), fmt(status.total_queued_tasks), t("{count} running · ETA {duration}", {count: status.running_tasks, duration}), "queue"),
         card(t("Active workers"), fmt(status.active_workers), t("{count} idle", {count: status.idle_workers}), "workers"),
-        card(t("P95 latency"), fmt(metrics.latency_ms.p95, 1) + " " + t("ms"),
-             t("{time} ms in queue", {time: fmt(metrics.queue_latency_ms.p95, 1)}), "clock"),
+        card(t("P95 latency"), Number.isFinite(p95) ? fmt(p95, 1) + " " + t("ms") : "—",
+             Number.isFinite(wait) ? t("{time} ms in queue", {time: fmt(wait, 1)}) : t("No samples yet"), "clock"),
     );
     $("agents").textContent = t("{count} agents", {count: metrics.agent_count});
     if (relocalizing) diagnostics.relocalize();
     else diagnostics.update(status);
-    const latency = stats => ["p50", "p95", "p99"].map(key => fmt(stats[key], 1)).join(" / ") + " " + t("ms");
+    const latency = stats => Object.values(stats || {}).some(Number.isFinite)
+        ? ["p50", "p95", "p99"].map(key => fmt(stats[key], 1)).join(" / ") + " " + t("ms") : "—";
     $("performance").replaceChildren(
         metric(t("Queue · P50 / P95 / P99"), latency(metrics.queue_latency_ms)),
         metric(t("Total · P50 / P95 / P99"), latency(metrics.latency_ms)),
         metric(t("GPU time per job"), ms(metrics.gpu_seconds_per_job)),
         metric(t("Model cache hits"), pct(metrics.model_cache_hit_rate)),
-        metric(t("Model load time"), fmt(metrics.model_load_ms, 1) + " " + t("ms")),
+        metric(t("Model load time"), metrics.model_loads === 0 || !Number.isFinite(metrics.model_load_ms)
+            ? "—" : fmt(metrics.model_load_ms, 1) + " " + t("ms")),
         metric(t("Batch fill"), pct(metrics.batch_fill_ratio)),
         metric(t("Peak memory"), fmt(metrics.peak_memory_mb) + " " + t("MiB")),
     );
@@ -369,11 +401,12 @@ function render(status, settings, relocalizing = false) {
         (settings.auto_scaling ? t("Auto · {min}–{max}", {min: settings.min_workers, max: settings.max_workers}) : t("Fixed size"));
     table("queues", Object.entries(status.queue_stats).map(([p, q]) => row(
         p + " · " + t(priorities[p]), fmt(q.pending_count), fmt(q.running_count), fmt(q.completed_count),
-        fmt(q.failed_count), ms(q.average_wait_time), ms(q.average_execution_time),
+        fmt(q.failed_count), ms(q.wait_samples === 0 ? null : q.average_wait_time),
+        ms(q.execution_samples === 0 ? null : q.average_execution_time),
         access.can_admin ? ["Pause", "Resume", "Flush"].map(label => action(t(label), () => queueAction(p, label), label === "Flush" ? "danger" : "")) : t("Read only"),
     )), t("No priorities available"));
     table("workers", status.workers.map(w => row(
-        w.worker_id, w.worker_type === "llm" ? t("External engine") : w.gpu_ids.join(", "), badge(w.status), w.resident_models?.join(", ") || "—",
+        w.worker_id, w.worker_type === "llm" ? t("External engine") : w.gpu_ids.join(", "), workerState(w), w.resident_models?.join(", ") || "—",
         w.process_peak_mb == null ? "—" : fmt(w.process_peak_mb) + " " + t("MiB"),
         w.pinned_pool_mb == null ? "—" : fmt(w.pinned_pool_mb, 2) + " " + t("MiB"),
         t(w.worker_config?.mps), w.current_task_id, timeOf(w.last_heartbeat),
@@ -536,7 +569,26 @@ function showConnection() {
     if (refreshError) $("notice").textContent = t(refreshError.message);
 }
 
-async function refresh() {
+const cluster = createCluster();
+function updateView() {
+    const active = !!clusterActive();
+    document.querySelector("h1").textContent = active ? t("Cluster") : jobsOnly() ? t("Jobs") : t("Overview");
+    $("cluster").hidden = !active;
+    $("overview").hidden = active || !updatedAt;
+    trackSection();
+}
+
+window.addEventListener("hashchange", () => {
+    const wasOpen = !$("cluster").hidden;
+    updateView();
+    if (wasOpen !== !!clusterActive()) {
+        if (wasOpen) cluster.close();
+        window.scrollTo(0, 0);
+        refresh();
+    }
+});
+
+async function refresh(force = false) {
     if (leaving) return;
     if (refreshing) { rerun = true; return; }
     refreshing = true;
@@ -544,17 +596,23 @@ async function refresh() {
     const endpoint = view === "group" ? "/groups/" + encodeURIComponent(groupId) :
         (view === "dead" ? "/dead" : "/jobs") + "?limit=40";
     try {
-        const [status, jobs, settings] = await Promise.all([
-            request("/status"), request(endpoint), request("/admin/settings"),
-            request("/auth/me").then(setAccess), request("/health"),
-        ]);
+        setAccess(await request("/auth/me"));
         if (rerun || leaving) return;
-        render(status, settings);
-        jobsTable(jobs.jobs);
-        lastStatus = status;
+        if (clusterActive()) {
+            if (!await cluster.refresh(force === true)) return;
+        } else {
+            const [jobs, status, settings] = await Promise.all([
+                request(endpoint), jobsOnly() ? null : request("/status"),
+                jobsOnly() ? null : request("/admin/settings"), request("/health"),
+            ]);
+            if (rerun || leaving) return;
+            if (status) render(status, settings);
+            jobsTable(jobs.jobs);
+            lastStatus = status;
+        }
         updatedAt = new Date();
         refreshError = null;
-        $("overview").hidden = false;
+        updateView();
         showConnection();
     } catch (error) {
         refreshError = error;
@@ -588,7 +646,7 @@ bind($("search-group"), "submit", () => {
     groupId = $("group").value.trim();
     if (groupId) return selectView("group");
 });
-bind($("refresh"), "click", refresh);
+bind($("refresh"), "click", () => refresh(true));
 bind($("profiles"), "click", () => display(t("Handler profiles"), element("pre", show(profiles))));
 bind($("sign-out"), "click", async () => {
     if ($("sign-out").hidden) return;
@@ -597,6 +655,8 @@ bind($("sign-out"), "click", async () => {
 });
 
 function showMode(cfg) {
+    $("mode").hidden = jobsOnly();
+    if (jobsOnly()) return;
     $("mode").textContent = cfg.api_only ? t("Workers are managed by separate execution agents.") :
         t("{policy} policy · {memory} MB VRAM reserve per device", {
             policy: cfg.scheduling_policy, memory: cfg.vram_reserve_mb,
@@ -612,13 +672,16 @@ document.addEventListener("localechange", () => {
     if (noticeText) $("toast").textContent = noticeText();
     showConnection();
     // Only redraw the cached snapshot. Leave filters, form edits and the selected history range intact.
-    if (lastStatus) {
-        render(lastStatus, currentSettings, true);
-        jobsTable(recentJobs);
-    }
+    if (clusterActive()) cluster.render();
+    else if (lastStatus) render(lastStatus, currentSettings, true);
+    if (updatedAt) jobsTable(recentJobs);
 });
 
 bind($("settings"), "click", async () => {
+    if (jobsOnly()) {
+        $("mode").hidden = $("pool-form").hidden = true;
+        return $("settings-dialog").showModal();
+    }
     const cfg = currentSettings = await request("/admin/settings");
     showMode(cfg);
     $("pool-form").hidden = cfg.api_only || !access.can_admin;

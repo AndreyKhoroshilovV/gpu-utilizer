@@ -10,13 +10,14 @@ import os
 import sys
 import threading
 import time
-from collections import Counter, deque
+from collections import Counter, OrderedDict, deque
 from collections.abc import Awaitable, Iterable
 from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import islice
-from typing import Any, Literal, overload
+from typing import Any, Literal, NamedTuple, overload
 from uuid import uuid4
 
 from .handlers import RegisteredHandler, TaskContext, get_handler, options_for
@@ -24,15 +25,30 @@ from .input_shapes import signature as _signature
 from .local_jobs import LocalJob as LocalJob
 from .local_jobs import LocalJobGroup as LocalJobGroup
 from .local_tuning import Device, LocalTuner, choose_device, discover_devices
-from .memory.residency import ModelManager
+from .memory.residency import ModelManager, model_size_mb
 from .models.task import GPUTask, JobResult, JobStatus
+from .utils.logging_utils import error_message
 
 _LIMIT = 10_000
+_MAX_PROFILES = 256
 _OPTIONS = {
+    "service_class",
+    "scheduling",
+    "preemption_policy",
+    "target_p50_ms",
+    "target_p95_ms",
+    "target_p99_ms",
+    "max_queue_ms",
+    "minimum_throughput",
+    "maximum_error_rate",
+    "maximum_cost_per_job",
     "batch_key",
     "allow_batching",
     "max_batch_size",
     "max_batch_wait_ms",
+    "max_inflight_jobs",
+    "max_concurrent_batches",
+    "concurrency_limit",
     "priority",
     "tags",
     "version",
@@ -51,11 +67,34 @@ def current_device() -> str | None:
 class _Models(ModelManager):
     """Serialize initialization across threads sharing one device."""
 
-    def __init__(self, index: int):
-        super().__init__(budget_mb=0, device=index, cpu_budget_mb=0)
+    def __init__(self, index: int | None):
+        # A CPU-only invocation has no CUDA device to restore weights onto.
+        super().__init__(device=index or 0, cpu_budget_mb=0 if index is None else None)
         self.lock = threading.RLock()
         self.access = threading.local()
         self.owners: dict[tuple, RegisteredHandler] = {}
+        self.active: dict[str, _Request] = {}
+
+    def can_share(self, request: _Request) -> bool:
+        """Check model capacity separately from reservations for activations."""
+        if not self.active:
+            return True
+        sizes: dict[tuple, int] = {}
+        target = request.task.model, request.task.version, request.task.precision
+        for req in (*self.active.values(), request):
+            key = req.task.model, req.task.version, req.task.precision
+            entry = self.entries.get(key)
+            if key == target and req.handler is not request.handler:
+                # Re-registering a loader invalidates its old cache entry.
+                # Wait for both pending loads and readers of that generation,
+                # including another handler sharing the original weights.
+                if req.handler.gpu_task_name == request.handler.gpu_task_name or (
+                    entry is not None and not self.cached(key, request.handler)
+                ):
+                    return False
+            size = max(req.model_mb, entry.size if entry else 0)
+            sizes[key] = max(sizes.get(key, 0), size)
+        return sum(sizes.values()) <= self.budget
 
     def cached(self, key: tuple, handler: RegisteredHandler) -> bool:
         # Two different handlers may deliberately share one named model. A
@@ -73,11 +112,49 @@ class _Models(ModelManager):
             key = name, kwargs.get("version", "latest"), kwargs.get("precision", "")
             if handler is not None and not self.cached(key, handler):
                 self.evict(*key, force=True)
-                self.owners[key] = handler
             hits = self.hits
             value = super().get(name, *args, **kwargs)
+            if handler is not None:
+                # Associate only a successful load with the original handler.
+                self.owners.setdefault(key, handler)
+            if handler is not None and (self.budget or self.cpu_budget):
+                entry = self.entries[key]
+                if id(entry) not in self.access.readers:
+                    entry.readers += 1
+                    self.access.readers[id(entry)] = entry
             self.access.hit = self.hits > hits
             return value
+
+    def evict(
+        self,
+        name: str,
+        version: str = "latest",
+        precision: str = "",
+        *,
+        force: bool = False,
+    ) -> bool:
+        with self.lock:
+            if not super().evict(name, version, precision, force=force):
+                return False
+            self.owners.pop((name, version, precision), None)
+            return True
+
+    def release_readers(self) -> None:
+        if not self.access.readers:
+            return
+        with self.lock:
+            for entry in self.access.readers.values():
+                entry.readers -= 1
+            del self.access.readers
+
+    def _refresh_shared(self) -> None:
+        # status() holds the admission lock. A loader can call status() too,
+        # so defer disk maintenance instead of waiting for a loading thread.
+        if self.weights.shared_mb and self.lock.acquire(blocking=False):
+            try:
+                super()._refresh_shared()
+            finally:
+                self.lock.release()
 
 
 @dataclass
@@ -93,6 +170,19 @@ class _Request:
     def memory(self) -> int:
         return max(self.options.get("memory_mb", 0), self.task.memory_estimate)
 
+    @cached_property
+    def model_mb(self) -> int:
+        return max(
+            self.task.model_memory_mb,
+            self.options.get("model_memory_mb") or 0,
+            model_size_mb(self.task.model),
+        )
+
+    @cached_property
+    def signature(self) -> tuple:
+        # Inspect the input once before entering the admission lock.
+        return _signature(self.value)
+
     def key(self) -> tuple:
         t = self.task
         return (
@@ -102,13 +192,29 @@ class _Request:
             t.version,
             t.priority,
             t.batch_key,
+            t.max_queue_ms,
+            t.target_p95_ms,
             tuple(sorted(t.tags.items())),
             t.max_batch_size,
             t.max_batch_wait_ms,
+            t.inflight_limit,
+            t.max_concurrent_batches,
             t.allow_batching,
             self.memory,
-            _signature(self.value),
+            self.signature,
         )
+
+
+class _ProfileKey(NamedTuple):
+    handler: str
+    model: str
+    version: str
+    precision: str
+    device: int | None
+    batch_key: str | None
+    shape: str | None
+    dtype: str | None
+    signature: tuple
 
 
 @dataclass
@@ -175,25 +281,36 @@ def _run(batch: _Batch) -> list[JobResult]:
     ctx.batch = contexts
     batch.models.access.hit = None
     batch.models.access.handler = first.handler
+    batch.models.access.readers = {}
     values = [req.value for req in batch.requests]
     token = _device.set(batch.device.name)
     try:
         with _device_context(index):
             before, previous_peak = _torch_memory(index)
-            result = first.handler(
-                ctx, values if first.handler.gpu_batched else values[0]
-            )
-            if inspect.isawaitable(result):
-                result = asyncio.run(_await_result(result))
-            if not first.handler.gpu_batched:
-                result = [result]
-            if not isinstance(result, (list, tuple)) or len(result) != len(values):
-                raise ValueError(f"Expected {len(values)} results in input order")
+            try:
+                result = first.handler(
+                    ctx, values if first.handler.gpu_batched else values[0]
+                )
+                if inspect.isawaitable(result):
+                    result = asyncio.run(_await_result(result))
+                if not first.handler.gpu_batched:
+                    result = [result]
+                if not isinstance(result, (list, tuple)) or len(result) != len(values):
+                    raise ValueError(f"Expected {len(values)} results in input order")
+            except BaseException as exc:
+                # The handler may have enqueued kernels before raising. Keep
+                # readers and reservations until its stream has finished.
+                try:
+                    _torch_memory(index, finish=True)
+                except Exception as sync_error:
+                    exc.add_note(f"CUDA stream cleanup also failed: {sync_error}")
+                raise
             after, peak = _torch_memory(index, finish=True)
     finally:
         _device.reset(token)
         ctx.batch = []
         del batch.models.access.handler
+        batch.models.release_readers()
     elapsed = time.perf_counter() - start
     used = max(0, (peak if peak > previous_peak else after) - before)
     mb = (used + 1048575) // 1048576
@@ -219,15 +336,17 @@ def _job_error(exc: BaseException) -> BaseException:
     if isinstance(exc, StopIteration):
         # asyncio futures cannot propagate StopIteration to a coroutine.
         return RuntimeError("Local handler raised StopIteration")
-    if isinstance(exc, BaseExceptionGroup):
-        return exc.derive([_job_error(child) for child in exc.exceptions])
     try:
+        if isinstance(exc, BaseExceptionGroup):
+            return exc.derive([_job_error(child) for child in exc.exceptions])
         error = copy.copy(exc)
-    except Exception:
+        if not isinstance(error, BaseException) or error is exc:
+            raise TypeError("Expected an independent exception")
+        error.__traceback__ = error.__cause__ = error.__context__ = None
+        return error
+    except BaseException:
         # Some custom exceptions cannot be reconstructed from their args.
-        return RuntimeError(f"{type(exc).__name__}: {exc}")
-    error.__traceback__ = error.__cause__ = error.__context__ = None
-    return error
+        return RuntimeError(error_message(exc, include_type=True))
 
 
 class _Runtime:
@@ -235,15 +354,33 @@ class _Runtime:
 
     def __init__(self) -> None:
         self.cv = threading.Condition()
+        self.cancelled = threading.Event()
         self.queues: dict[tuple, deque[_Request]] = {}
-        self.tuners: dict[tuple, tuple[RegisteredHandler, LocalTuner]] = {}
+        self.tuners: OrderedDict[_ProfileKey, tuple[RegisteredHandler, LocalTuner]] = (
+            OrderedDict()
+        )
         self.models: dict[int | None, _Models] = {}
         self.running: Counter[tuple] = Counter()
+        self.calls: Counter[str] = Counter()
+        self.inflight: Counter[str] = Counter()
         self.load: Counter[int | None] = Counter()
         self.reserved: Counter[int | None] = Counter()
         self.threads: list[threading.Thread] = []
         self.closing = False
         self.queued = self.completed = self.failed = self.batches = 0
+
+    def prune_cancelled(self) -> None:
+        """Under the admission lock, reclaim cancelled jobs even behind a live head."""
+        if not self.cancelled.is_set():
+            return
+        self.cancelled.clear()
+        for key, queue in list(self.queues.items()):
+            live = deque(req for req in queue if not req.job._future.cancelled())
+            self.queued -= len(queue) - len(live)
+            if live:
+                self.queues[key] = live
+            else:
+                del self.queues[key]
 
     def put(self, requests: list[_Request]) -> None:
         # Inspect input shapes outside the lock. A malformed map admits nothing.
@@ -252,46 +389,80 @@ class _Runtime:
         with self.cv:
             if self.closing:
                 raise RuntimeError("The local GPU queue is stopping")
+            self.prune_cancelled()
             if self.queued + len(requests) > _LIMIT:
                 raise RuntimeError(f"Local queue capacity is {_LIMIT} pending jobs")
-            for key, req in zip(keys, requests, strict=True):
-                self.queues.setdefault(key, deque()).append(req)
-            self.queued += len(requests)
-            # Threads are reusable execution slots. The tuner controls admission.
-            slots = min(self.queued + self.load.total(), len(devices) * 4)
+            # Start the threads before publishing any requests. If thread
+            # creation fails the caller gets no handles and may safely retry.
+            slots = min(
+                self.queued + len(requests) + self.load.total(), len(devices) * 4
+            )
             while len(self.threads) < slots:
                 thread = threading.Thread(
                     target=self.worker, name="gpu-local", daemon=True
                 )
                 thread.start()
                 self.threads.append(thread)
+            for key, req in zip(keys, requests, strict=True):
+                req.job._cancelled = self.cancelled
+                self.queues.setdefault(key, deque()).append(req)
+            self.queued += len(requests)
             self.cv.notify_all()
 
     def _profile(self, req: _Request, device: Device) -> LocalTuner:
-        key = (req.task.handler, req.task.version, req.task.precision, device.index)
+        task = req.task
+        key = _ProfileKey(
+            req.handler.gpu_task_name,
+            task.model,
+            task.version,
+            task.precision,
+            device.index,
+            task.batch_key,
+            task.tags.get("shape"),
+            task.tags.get("dtype"),
+            req.signature,
+        )
         profile = self.tuners.get(key)
-        if profile is None or profile[0] is not req.handler:
-            opts = req.options
-            self.tuners[key] = (
-                req.handler,
-                LocalTuner(
-                    max_batch_size=opts["max_batch_size"],
-                    # None disables overlapping local calls without capping
-                    # the number of individual jobs in a server-side batch.
-                    max_concurrency=min(
-                        4,
-                        opts.get(
-                            "max_concurrency", 4 if opts["concurrency_auto"] else 1
-                        ),
-                    ),
-                    memory_mb=opts.get("memory_mb", 0),
-                    batch_auto=opts["batch_auto"],
-                    concurrency_auto=opts["concurrency_auto"],
-                ),
-            )
-        return self.tuners[key][1]
+        if profile is not None:
+            self.tuners.move_to_end(key)
+            if profile[0] is req.handler:
+                return profile[1]
+        elif len(self.tuners) >= _MAX_PROFILES:
+            self.tuners.popitem(last=False)
+        opts = req.options
+        calls = opts.get("max_concurrent_batches")
+        jobs = opts.get("max_inflight_jobs")
+        size = opts["max_batch_size"]
+        width = calls or (4 if opts["concurrency_auto"] else 1)
+        tuner = LocalTuner(
+            max_batch_size=min(size, jobs) if jobs is not None else size,
+            max_concurrency=min(4, width, jobs or width),
+            memory_mb=opts.get("memory_mb", 0),
+            batch_auto=opts["batch_auto"],
+            concurrency_auto=opts["concurrency_auto"] and calls is None,
+        )
+        self.tuners[key] = req.handler, tuner
+        return tuner
 
     def _place(self, req: _Request) -> tuple[Device, LocalTuner, int, int] | None:
+        # Explicit handler caps are shared by all shapes and all devices.
+        name = req.handler.gpu_task_name
+        calls = req.options.get("max_concurrent_batches")
+        if req.task.max_concurrent_batches is not None:
+            calls = min(
+                calls or req.task.max_concurrent_batches,
+                req.task.max_concurrent_batches,
+            )
+        if calls is not None and self.calls[name] >= calls:
+            return None
+        remaining = req.options.get("max_inflight_jobs")
+        limit = req.task.inflight_limit
+        if limit is not None:
+            remaining = min(remaining or limit, limit)
+        if remaining is not None:
+            remaining -= self.inflight[name]
+            if remaining <= 0:
+                return None
         candidates = []
         preferred = []
         slots = {}
@@ -299,11 +470,27 @@ class _Runtime:
         t = req.task
         for device in discover_devices():
             idx = device.index
+            if self.load[idx] >= 4:
+                continue
             tuner = self._profile(req, device)
-            cached = idx in self.models and self.models[idx].cached(
-                (t.model, t.version, t.precision), req.handler
+            cache = self.models.get(idx)
+            key = t.model, t.version, t.precision
+            entry = (
+                cache.entries.get(key)
+                if cache and cache.cached(key, req.handler)
+                else None
             )
-            weights[idx] = 0 if cached else t.model_memory_mb
+            # CPU copies need a restore. Streamed entries use the window on
+            # every forward even though their host weights are already cached.
+            weights[idx] = (
+                req.model_mb
+                if entry is None
+                else max(req.model_mb, entry.size)
+                if entry.on_cpu
+                else 0
+            )
+            if cache and cache.budget and not cache.can_share(req):
+                continue
             available = (
                 device.free_mb - self.reserved[idx] - weights[idx]
                 if idx is not None
@@ -311,7 +498,7 @@ class _Runtime:
             )
             active = self.running[t.handler, idx]
             size, limit = tuner.limits(available, active=active)
-            if active >= limit or self.load[idx] >= 4:
+            if active >= limit:
                 continue
             slots[idx] = (tuner, size)
             candidates.append(device)
@@ -339,9 +526,11 @@ class _Runtime:
             return None
         index = selected.index
         if index not in self.models:
-            self.models[index] = _Models(index or 0)
+            self.models[index] = _Models(index)
         tuner, size = slots[index]
         width = min(size, t.max_batch_size) if t.allow_batching else 1
+        if remaining is not None:
+            width = min(width, remaining)
         if index is not None and req.memory:
             width = min(
                 width,
@@ -352,6 +541,7 @@ class _Runtime:
 
     def _claim(self) -> _Batch | None:
         while self.queues or not self.closing:
+            self.prune_cancelled()
             wait = None
             keys = sorted(
                 self.queues,
@@ -384,7 +574,12 @@ class _Runtime:
                 device, tuner, width, weights = placement
                 delay = (
                     first.submitted
-                    + first.task.max_batch_wait_ms / 1000
+                    + min(
+                        first.task.max_batch_wait_ms,
+                        first.task.max_queue_ms or float("inf"),
+                        first.task.target_p95_ms or float("inf"),
+                    )
+                    / 1000
                     - time.perf_counter()
                 )
                 if not self.closing and len(queue) < width and delay > 0:
@@ -400,13 +595,20 @@ class _Runtime:
                     del self.queues[key]
                 if not claimed:
                     continue
+                # The original head may have been cancelled during placement.
+                # Reserve and release against the same surviving job.
+                first = claimed[0]
                 idx = device.index
                 reservation = weights + max(first.memory, tuner.memory_mb) * len(
                     claimed
                 )
                 self.reserved[idx] += reservation
                 self.load[idx] += 1
+                if self.models[idx].budget:
+                    self.models[idx].active[first.job.job_id] = first
                 self.running[first.task.handler, idx] += 1
+                self.calls[first.handler.gpu_task_name] += 1
+                self.inflight[first.handler.gpu_task_name] += len(claimed)
                 return _Batch(
                     device,
                     claimed,
@@ -437,8 +639,9 @@ class _Runtime:
         try:
             results = _run(batch)
         except BaseException as exc:
+            message = error_message(exc)
             with self.cv:
-                if isinstance(exc, MemoryError) or "out of memory" in str(exc).lower():
+                if isinstance(exc, MemoryError) or "out of memory" in message.lower():
                     batch.tuner.oom(count)
                 self.failed += count
             for request in batch.requests:
@@ -459,9 +662,16 @@ class _Runtime:
                 req.job._future.set_result(result)
         finally:
             with self.cv:
+                name = batch.requests[0].handler.gpu_task_name
+                self.calls[name] -= 1
+                self.inflight[name] -= count
                 self.running[batch.requests[0].task.handler, idx] -= 1
                 self.load[idx] -= 1
+                batch.models.active.pop(batch.requests[0].job.job_id, None)
                 self.reserved[idx] -= batch.reservation
+                if not self.load[idx] and not self.queues:
+                    # Local workers have no IPC poll loop to expire idle leases.
+                    batch.models.weights.mappings.close()
                 self.cv.notify_all()
 
 
@@ -535,6 +745,7 @@ def status() -> dict:
     if runtime is None:
         return {"running": False}
     with runtime.cv:
+        runtime.prune_cancelled()
         return {
             "running": not runtime.closing,
             "queued": runtime.queued,
@@ -548,20 +759,19 @@ def status() -> dict:
             },
             "profiles": [
                 {
-                    "handler": handler,
-                    "version": version,
-                    "precision": precision,
-                    "device": "cpu" if idx is None else f"cuda:{idx}",
+                    "handler": key.handler,
+                    "model": key.model,
+                    "version": key.version,
+                    "precision": key.precision,
+                    "batch_key": key.batch_key,
+                    "shape": key.shape,
+                    "dtype": key.dtype,
+                    "device": "cpu" if key.device is None else f"cuda:{key.device}",
                     "batch_size": profile.limits()[0],
                     "concurrency": profile.limits()[1],
                     "memory_mb": profile.memory_mb,
                 }
-                for (
-                    handler,
-                    version,
-                    precision,
-                    idx,
-                ), (_, profile) in runtime.tuners.items()
+                for key, (_, profile) in runtime.tuners.items()
             ],
         }
 

@@ -1,12 +1,17 @@
 """Queue and artifact lifetimes are independent of wall-clock test duration."""
 
+import os
 import time
+from contextlib import aclosing
 from datetime import datetime, timezone
+from pathlib import Path
 
 import fakeredis
 import pytest
 
+from gpu_utilizer import artifacts
 from gpu_utilizer.api.server import GPUUtilizerServer
+from gpu_utilizer.api.tenancy import TenantPolicy
 from gpu_utilizer.config.settings import Settings
 from gpu_utilizer.core.queue_manager import QueueManager
 from gpu_utilizer.models.task import GPUTask, JobResult, JobStatus
@@ -32,6 +37,95 @@ def rig_fixture(tmp_path, monkeypatch):
 def task(**kwargs):
     """Build an input to the retention scenarios."""
     return GPUTask(model="test", handler="echo", **kwargs)
+
+
+def test_repeated_output_republishes_bytes_if_cleanup_removed_the_original(
+    rig, monkeypatch
+):
+    _, store, _, _ = rig
+    data = b"unchanged output"
+    url = store.put(data)
+    target = store._path(url)
+    exists = Path.exists
+
+    def remove_after_lookup(path):
+        found = exists(path)
+        if found and path == target:
+            target.unlink()
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "exists", remove_after_lookup)
+        assert store.put(data) == url
+    assert store.get(url) == data
+
+
+def test_repeated_output_repairs_same_length_damaged_copy(rig):
+    _, store, _, _ = rig
+    data = b"fresh"
+    url = store.put(data)
+    store._path(url).write_bytes(b"stale")
+    assert store.put(data) == url
+    assert store.get(url) == data
+
+
+def test_cleanup_rechecks_an_expired_candidate_after_concurrent_renewal(
+    rig, monkeypatch
+):
+    _, store, _, _ = rig
+    ref = store.put(b"claimed")
+    target = store._path(ref)
+    os.utime(target, (1, 1))
+    lock = artifacts._publication
+
+    def renew_after_scan(root):
+        os.utime(target)
+        return lock(root)
+
+    monkeypatch.setattr(artifacts, "_publication", renew_after_scan)
+    assert store.prune(time.time() - 10, set()) == 0
+    assert store.get(ref) == b"claimed"
+
+
+async def test_repeated_upload_can_finish_during_a_download(rig, monkeypatch):
+    _, store, _, _ = rig
+    data = b"two chunks"
+    url = store.put(data)
+    target = store._path(url)
+    replace = os.replace
+
+    def deny_replace_while_open(source, destination):
+        # Windows disallows replacing a file while another request reads it.
+        if destination == target:
+            raise PermissionError("open download")
+        replace(source, destination)
+
+    async def upload():
+        yield data
+
+    async with aclosing(store.stream(url, 4)) as download:
+        assert await anext(download) == data[:4]
+        monkeypatch.setattr(os, "replace", deny_replace_while_open)
+        assert await store.put_stream(upload(), len(data)) == url
+        assert b"".join([part async for part in download]) == data[4:]
+    assert store.get(url) == data
+    assert list(store.root.iterdir()) == [target]
+
+
+async def test_single_tenant_renews_existing_files_before_queue_submission(rig):
+    q, store, ops, advance = rig
+    access = TenantPolicy(Settings(_env_file=None, artifact_ttl=10), store).access(None)
+    ref = store.put(b"indexed")
+    os.utime(store._path(ref), (1, 1))
+    [request] = await access.prepare([(task(), {"inputs": [ref]})])
+    assert await ops.cleanup(10) == 0
+    jid = await q.submit_task(*request)
+    advance(20)
+    assert await ops.cleanup(10) == 0
+    assert store.get(ref) == b"indexed"
+    assert await q.cancel_job(jid)
+    advance(20)
+    assert await ops.cleanup(10) == 1
 
 
 async def finish(q, jid, **kwargs):

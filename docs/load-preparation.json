@@ -1,0 +1,306 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "python": "3.11.14",
+  "torch": "2.16.0+cu132",
+  "workers": 1,
+  "worker_cpu_threads": 1,
+  "auto_scaling": false,
+  "inputs": {
+    "resnet18": "image",
+    "superres": "image",
+    "whisper": "audio"
+  },
+  "input_sha256": {
+    "whisper": "46c758f03534be1a2247413e7e5d92bcfdae1986f8f7f9fcaeabd3a72d131a2b",
+    "superres": "82f02f775da98d10506050f33fc830fd54d7a4054e02ea977848c82b31a845eb",
+    "resnet18": "82f02f775da98d10506050f33fc830fd54d7a4054e02ea977848c82b31a845eb"
+  },
+  "cpu": "AMD Ryzen 9 3900 12-Core Processor",
+  "platform": "Windows",
+  "redis_server": "8.12.2",
+  "precision": "fp16",
+  "source": "Working tree based on 0.3.0b1",
+  "jobs": 24,
+  "by_model": {
+    "resnet18": 8,
+    "superres": 8,
+    "whisper": 8
+  },
+  "jobs_by_batch_size": {
+    "8": 24
+  },
+  "page": 64,
+  "OMP_NUM_THREADS": 1,
+  "MKL_NUM_THREADS": 1,
+  "oom_count": 0,
+  "process_restarts": 0,
+  "timing": "Warm queue, one submission page through result read, excluding startup. CPU intervals counted once per batch.",
+  "pytorch": "Batch-one reference from bytes in memory after each compare pass. No numerical reference in burst.",
+  "compare_median_pytorch_jobs_per_s": 14.55,
+  "experiments": [
+    {
+      "scenario": "compare",
+      "prepare_workers": 1,
+      "prefetch": 1,
+      "microbatch_size": 8,
+      "medians": {
+        "jobs_per_s": 13.93,
+        "seconds": 1.7233,
+        "p95_ms": 1704,
+        "cpu_prepare_seconds": 1.60211,
+        "transfer_seconds": 0.002574,
+        "gpu_seconds": 0.041477,
+        "pytorch_jobs_per_s": 14.31,
+        "max_abs_rms_diff": 4.3392181396484375e-05
+      },
+      "runs": [
+        {
+          "jobs_per_s": 13.79,
+          "seconds": 1.7405,
+          "p95_ms": 1722,
+          "cpu_prepare_seconds": 1.614653,
+          "transfer_seconds": 0.002473,
+          "gpu_seconds": 0.044565,
+          "pytorch_jobs_per_s": 14.81,
+          "max_abs_rms_diff": 4.3392181396484375e-05
+        },
+        {
+          "jobs_per_s": 13.93,
+          "seconds": 1.7233,
+          "p95_ms": 1704,
+          "cpu_prepare_seconds": 1.60211,
+          "transfer_seconds": 0.002726,
+          "gpu_seconds": 0.041036,
+          "pytorch_jobs_per_s": 13.99,
+          "max_abs_rms_diff": 4.3392181396484375e-05
+        },
+        {
+          "jobs_per_s": 13.94,
+          "seconds": 1.7216,
+          "p95_ms": 1702,
+          "cpu_prepare_seconds": 1.595502,
+          "transfer_seconds": 0.002574,
+          "gpu_seconds": 0.041477,
+          "pytorch_jobs_per_s": 14.31,
+          "max_abs_rms_diff": 4.3392181396484375e-05
+        }
+      ]
+    },
+    {
+      "scenario": "compare",
+      "prepare_workers": 4,
+      "prefetch": 1,
+      "microbatch_size": 8,
+      "medians": {
+        "jobs_per_s": 36.52,
+        "seconds": 0.6572,
+        "p95_ms": 638,
+        "cpu_prepare_seconds": 0.529826,
+        "transfer_seconds": 0.002622,
+        "gpu_seconds": 0.038975,
+        "pytorch_jobs_per_s": 14.24,
+        "max_abs_rms_diff": 4.3392181396484375e-05
+      },
+      "runs": [
+        {
+          "jobs_per_s": 46.27,
+          "seconds": 0.5187,
+          "p95_ms": 501,
+          "cpu_prepare_seconds": 0.412545,
+          "transfer_seconds": 0.002711,
+          "gpu_seconds": 0.033025,
+          "pytorch_jobs_per_s": 16.63,
+          "max_abs_rms_diff": 4.3392181396484375e-05
+        },
+        {
+          "jobs_per_s": 35.93,
+          "seconds": 0.6679,
+          "p95_ms": 649,
+          "cpu_prepare_seconds": 0.543311,
+          "transfer_seconds": 0.002622,
+          "gpu_seconds": 0.038975,
+          "pytorch_jobs_per_s": 14.24,
+          "max_abs_rms_diff": 4.3392181396484375e-05
+        },
+        {
+          "jobs_per_s": 36.52,
+          "seconds": 0.6572,
+          "p95_ms": 638,
+          "cpu_prepare_seconds": 0.529826,
+          "transfer_seconds": 0.002565,
+          "gpu_seconds": 0.044108,
+          "pytorch_jobs_per_s": 13.84,
+          "max_abs_rms_diff": 4.3392181396484375e-05
+        }
+      ]
+    },
+    {
+      "scenario": "compare",
+      "prepare_workers": 4,
+      "prefetch": 2,
+      "microbatch_size": 4,
+      "medians": {
+        "jobs_per_s": 37.6,
+        "seconds": 0.6382,
+        "p95_ms": 618,
+        "cpu_prepare_seconds": 0.530443,
+        "transfer_seconds": 0.003703,
+        "gpu_seconds": 0.072761,
+        "pytorch_jobs_per_s": 15.27,
+        "max_abs_rms_diff": 0.0002918243408203125
+      },
+      "runs": [
+        {
+          "jobs_per_s": 37.27,
+          "seconds": 0.6439,
+          "p95_ms": 623,
+          "cpu_prepare_seconds": 0.530443,
+          "transfer_seconds": 0.003703,
+          "gpu_seconds": 0.080074,
+          "pytorch_jobs_per_s": 15.27,
+          "max_abs_rms_diff": 0.0002918243408203125
+        },
+        {
+          "jobs_per_s": 37.6,
+          "seconds": 0.6382,
+          "p95_ms": 618,
+          "cpu_prepare_seconds": 0.533963,
+          "transfer_seconds": 0.003104,
+          "gpu_seconds": 0.072761,
+          "pytorch_jobs_per_s": 14.55,
+          "max_abs_rms_diff": 0.0002918243408203125
+        },
+        {
+          "jobs_per_s": 38.28,
+          "seconds": 0.627,
+          "p95_ms": 609,
+          "cpu_prepare_seconds": 0.527191,
+          "transfer_seconds": 0.004081,
+          "gpu_seconds": 0.067549,
+          "pytorch_jobs_per_s": 17.99,
+          "max_abs_rms_diff": 0.0002918243408203125
+        }
+      ]
+    },
+    {
+      "scenario": "burst",
+      "prepare_workers": 4,
+      "prefetch": 0,
+      "microbatch_size": 2,
+      "medians": {
+        "jobs_per_s": 22.05,
+        "seconds": 1.0883,
+        "p95_ms": 1068,
+        "cpu_prepare_seconds": 0.913642,
+        "transfer_seconds": 0.002664,
+        "gpu_seconds": 0.082004
+      },
+      "runs": [
+        {
+          "jobs_per_s": 22.05,
+          "seconds": 1.0883,
+          "p95_ms": 1068,
+          "cpu_prepare_seconds": 0.913642,
+          "transfer_seconds": 0.002677,
+          "gpu_seconds": 0.082004
+        },
+        {
+          "jobs_per_s": 21.03,
+          "seconds": 1.1414,
+          "p95_ms": 1123,
+          "cpu_prepare_seconds": 0.965317,
+          "transfer_seconds": 0.002664,
+          "gpu_seconds": 0.082302
+        },
+        {
+          "jobs_per_s": 27.91,
+          "seconds": 0.86,
+          "p95_ms": 842,
+          "cpu_prepare_seconds": 0.708627,
+          "transfer_seconds": 0.002398,
+          "gpu_seconds": 0.069421
+        }
+      ]
+    },
+    {
+      "scenario": "burst",
+      "prepare_workers": 4,
+      "prefetch": 1,
+      "microbatch_size": 2,
+      "medians": {
+        "jobs_per_s": 42.31,
+        "seconds": 0.5673,
+        "p95_ms": 549,
+        "cpu_prepare_seconds": 0.435113,
+        "transfer_seconds": 0.003354,
+        "gpu_seconds": 0.083418
+      },
+      "runs": [
+        {
+          "jobs_per_s": 34.2,
+          "seconds": 0.7018,
+          "p95_ms": 681,
+          "cpu_prepare_seconds": 0.566716,
+          "transfer_seconds": 0.003354,
+          "gpu_seconds": 0.087866
+        },
+        {
+          "jobs_per_s": 42.31,
+          "seconds": 0.5673,
+          "p95_ms": 549,
+          "cpu_prepare_seconds": 0.435113,
+          "transfer_seconds": 0.00307,
+          "gpu_seconds": 0.083418
+        },
+        {
+          "jobs_per_s": 44.72,
+          "seconds": 0.5367,
+          "p95_ms": 518,
+          "cpu_prepare_seconds": 0.412972,
+          "transfer_seconds": 0.004338,
+          "gpu_seconds": 0.074115
+        }
+      ]
+    },
+    {
+      "scenario": "burst",
+      "prepare_workers": 4,
+      "prefetch": 3,
+      "microbatch_size": 2,
+      "medians": {
+        "jobs_per_s": 36.58,
+        "seconds": 0.6561,
+        "p95_ms": 637,
+        "cpu_prepare_seconds": 0.535196,
+        "transfer_seconds": 0.003715,
+        "gpu_seconds": 0.115065
+      },
+      "runs": [
+        {
+          "jobs_per_s": 39.51,
+          "seconds": 0.6075,
+          "p95_ms": 589,
+          "cpu_prepare_seconds": 0.496444,
+          "transfer_seconds": 0.003285,
+          "gpu_seconds": 0.09504
+        },
+        {
+          "jobs_per_s": 34.49,
+          "seconds": 0.6959,
+          "p95_ms": 676,
+          "cpu_prepare_seconds": 0.579717,
+          "transfer_seconds": 0.003715,
+          "gpu_seconds": 0.119094
+        },
+        {
+          "jobs_per_s": 36.58,
+          "seconds": 0.6561,
+          "p95_ms": 637,
+          "cpu_prepare_seconds": 0.535196,
+          "transfer_seconds": 0.008319,
+          "gpu_seconds": 0.115065
+        }
+      ]
+    }
+  ]
+}
