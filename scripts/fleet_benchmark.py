@@ -84,6 +84,13 @@ def valid(row, result, real, remote):
     )
 
 
+async def _wait_until(deadline):
+    """Some event loops may resume a sleep before the performance clock is due."""
+    await asyncio.sleep(max(0.0, deadline - now()))
+    while (remaining := deadline - now()) > 0:
+        await asyncio.sleep(remaining)
+
+
 async def drive(cluster, rows, real, rate, timeout, route="shared", *, window_s=None):
     """Generate from fixed deadlines. Jobs remain in the denominator after any error."""
     seen = set()
@@ -140,11 +147,11 @@ async def drive(cluster, rows, real, rate, timeout, route="shared", *, window_s=
             for i in range(0, len(rows), step):
                 due = rows[i]["t_planned"]
                 if rate:
-                    await asyncio.sleep(max(0, start + due - now()))
+                    await _wait_until(start + due)
                 group.create_task(page(rows[i : i + step]))
             if rate:
                 # Keep the observer and this trial alive until the last slot ends.
-                await asyncio.sleep(max(0, start + window - now()))
+                await _wait_until(start + window)
     except TimeoutError:
         pass
     return now() - start
@@ -177,16 +184,36 @@ def telemetry(real):
         nv.nvmlShutdown()
 
 
-async def monitor(cluster, stats, handles):
-    while True:
+async def monitor(cluster, stats, handles, stop):
+    task = asyncio.current_task()
+    while not stop.is_set():
         await cluster.monitor(stats)
+        if stop.is_set() or (task is not None and task.cancelling()):
+            return
         if handles:
             from .night_runner import sample
 
             for i, handle in enumerate(handles):
                 point = sample(handle)
                 stats["gpu"][i].append(point)
-        await asyncio.sleep(0.2)
+        try:
+            async with asyncio.timeout(0.2):
+                await stop.wait()
+        except TimeoutError:
+            pass
+
+
+async def finish_monitor(stop, job, seconds=2):
+    """A cancelled Redis read may finish normally. Bound both shutdown stages."""
+    stop.set()
+    done, _ = await asyncio.wait({job}, timeout=seconds)
+    if not done:
+        job.cancel()
+        done, _ = await asyncio.wait({job}, timeout=seconds)
+    if not done:
+        raise TimeoutError("Fleet monitor did not exit")
+    if not job.cancelled():
+        job.result()
 
 
 def execution_costs(report, startup_s, gpus, hourly):
@@ -225,18 +252,20 @@ async def experiment(cluster, args, n, rate, count, index, first, handles, launc
     if cluster.q:
         info = await cluster.q.db.info()
     begin = now()
-    observer = asyncio.create_task(monitor(cluster, stats, handles))
+    stop = asyncio.Event()
+    observer = asyncio.create_task(monitor(cluster, stats, handles, stop))
+    label = f"{n}-{rate:g}-{index}"
     try:
         startup = now() - launched if args.start == "cold" else None
         elapsed = await drive(
             cluster, rows, args.real, rate, args.drain, route=route, window_s=window
         )
     finally:
-        observer.cancel()
         try:
-            await observer
-        except asyncio.CancelledError:
-            pass
+            await finish_monitor(stop, observer)
+        finally:
+            # Keep the trace even when telemetry or final snapshots fail.
+            raw(args.output / f"{label}.jsonl.gz", rows)
     after = await cluster.snapshots()
     report = summarize(rows, elapsed, rate, args.real, window_s=window)
     report.update(
@@ -294,8 +323,6 @@ async def experiment(cluster, args, n, rate, count, index, first, handles, launc
     report.update(status="PASS" if valid else "FAIL")
     if rate and not valid:
         report["stable"] = False
-    label = f"{n}-{rate:g}-{index}"
-    raw(args.output / f"{label}.jsonl.gz", rows)
     dump(args.output / f"{label}.json", report)
     print(
         label,

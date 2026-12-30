@@ -1,5 +1,6 @@
 """Protect the benchmark denominators, routing controls and pairing."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -100,13 +101,20 @@ def test_open_count_excludes_boundary_despite_binary_float_rounding():
     assert offered_count(10, 1, 123) == 10
 
 
-async def test_open_drive_waits_through_last_slot(monkeypatch):
+@pytest.mark.parametrize("early_s", [0.0, 0.029], ids=["on-time", "early-29ms"])
+async def test_open_drive_waits_through_last_slot(monkeypatch, early_s):
     clock = 0.0
+    wakeups = set()
     yield_once = fleet_benchmark.asyncio.sleep
 
     async def advance(delay):
         nonlocal clock
         await yield_once(0)
+        # Wake early once per deadline, then honor the remaining delay on retry.
+        deadline = round(clock + delay, 9)
+        if delay > 0 and deadline not in wakeups:
+            wakeups.add(deadline)
+            delay = max(0.0, delay - early_s)
         clock += delay
 
     monkeypatch.setattr(fleet_benchmark, "now", lambda: clock)
@@ -119,6 +127,99 @@ async def test_open_drive_waits_through_last_slot(monkeypatch):
     rows = arrivals(2, 4, "homogeneous", False, 0)
     assert await drive(client, rows, False, 4, 1) == 0.5
     assert clock == 1.5
+    assert [r["sent"] for r in rows] == [0, 0.25]
+
+
+async def test_fleet_monitor_recognizes_cancellation_lost_during_redis_io():
+    entered, release, stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def poll(_stats):
+        entered.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            # A completed socket write can win a race against wait_for's
+            # cancellation. The task still has an outstanding cancel request.
+            return
+
+    cluster = SimpleNamespace(monitor=AsyncMock(side_effect=poll))
+    job = asyncio.create_task(fleet_benchmark.monitor(cluster, {}, [], stop))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        job.cancel()
+        done, _ = await asyncio.wait({job}, timeout=1)
+        assert job in done
+        if not job.cancelled():
+            job.result()
+        cluster.monitor.assert_awaited_once()
+    finally:
+        stop.set()
+        release.set()
+        await asyncio.wait_for(asyncio.gather(job, return_exceptions=True), 1)
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+async def test_fleet_monitor_stop_bounds_an_unresponsive_poll(stuck):
+    entered, release, stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def poll(_stats):
+        entered.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            if not stuck:
+                raise
+            await release.wait()
+
+    cluster = SimpleNamespace(monitor=AsyncMock(side_effect=poll))
+    job = asyncio.create_task(fleet_benchmark.monitor(cluster, {}, [], stop))
+    await asyncio.wait_for(entered.wait(), 1)
+    cleanup = asyncio.create_task(
+        fleet_benchmark.finish_monitor(stop, job, seconds=0.03)
+    )
+    try:
+        # A guard around cleanup must not turn a hung cleanup into a passing
+        # test by raising the same TimeoutError as the production deadline.
+        done, _ = await asyncio.wait({cleanup}, timeout=1)
+        assert cleanup in done and stop.is_set()
+        if stuck:
+            with pytest.raises((RuntimeError, TimeoutError)):
+                cleanup.result()
+        else:
+            cleanup.result()
+            assert job.cancelled()
+        cluster.monitor.assert_awaited_once()
+    finally:
+        stop.set()
+        release.set()
+        await asyncio.wait_for(asyncio.gather(job, cleanup, return_exceptions=True), 1)
+
+
+async def test_fleet_monitor_finishes_in_progress_sample_without_cancelling():
+    entered, stop = asyncio.Event(), asyncio.Event()
+
+    async def poll(stats):
+        entered.set()
+        await stop.wait()
+        stats["sampled"] = True
+
+    stats = {}
+    cluster = SimpleNamespace(monitor=AsyncMock(side_effect=poll))
+    job = asyncio.create_task(fleet_benchmark.monitor(cluster, stats, [], stop))
+    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(fleet_benchmark.finish_monitor(stop, job, seconds=0.5), 2)
+    assert job.done() and not job.cancelled() and stats["sampled"]
+    cluster.monitor.assert_awaited_once()
+
+
+async def test_fleet_monitor_stop_preserves_sampling_errors():
+    stop = asyncio.Event()
+    cluster = SimpleNamespace(monitor=AsyncMock(side_effect=OSError("lost telemetry")))
+    job = asyncio.create_task(fleet_benchmark.monitor(cluster, {}, [], stop))
+    done, _ = await asyncio.wait({job}, timeout=1)
+    assert job in done
+    with pytest.raises(OSError, match="lost telemetry"):
+        await fleet_benchmark.finish_monitor(stop, job, seconds=0.03)
 
 
 def test_cold_totals_and_cost_per_correct_result():
