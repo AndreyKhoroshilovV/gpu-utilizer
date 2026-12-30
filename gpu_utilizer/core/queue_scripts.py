@@ -738,6 +738,10 @@ if mode == 'completed' then
         end
     end
     finish(id, p, 'completed')
+    if ARGV[13]=='local_result' then
+        return {'completed',redis.call('HMGET',k,'task_id','queue_time','retry_count',
+                         'worker_id','started_at','completed_at','execution_time')}
+    end
     return 'completed'
 end
 -- An attempt's progress may be ahead of its durable checkpoint. Only

@@ -149,7 +149,7 @@ class QueueManager:
         self._lease_task: asyncio.Task | None = None
         self._listener: asyncio.Task | None = None
         self._wakeup = asyncio.Event()
-        self._result_waiters: dict[str, set[Callable[[str], None]]] = {}
+        self._result_waiters: dict[str, set[Callable[..., None]]] = {}
         self._state_waiters: dict[str, set[Callable[[str], None]]] = {}
         self.wake_version = 0
         self.next_due: float | None = None
@@ -1106,6 +1106,11 @@ class QueueManager:
                         if token in self._metered or token != self._held.get(job_id)
                         else "",
                         result.dispatch_id or "",
+                        *(
+                            ["local_result"]
+                            if job_id in self._result_waiters and len(payload) <= 16384
+                            else []
+                        ),
                     ],
                 )
             )
@@ -1120,7 +1125,12 @@ class QueueManager:
                 job_id, _, token = items[i]
                 self._forget(job_id, token)
         self.wake()
-        for i, state in zip(submitted, states, strict=True):
+        for i, state, (_, args) in zip(submitted, states, commands, strict=True):
+            if isinstance(state, list):
+                state, info = state
+                if state == b"completed":
+                    for notify in self._result_waiters.get(args[0], ()):
+                        notify(args[0], (info, args[3]))
             accepted[i] = state == b"completed"
         return accepted
 
@@ -1347,9 +1357,14 @@ class QueueManager:
         changed = asyncio.Event()
         pending = dict.fromkeys(ids)
         notified: set[str] = set()
+        committed: dict[str, tuple[list, bytes]] = {}
 
-        def notify(jid: str) -> None:
+        def notify(jid: str, receipt: tuple[list, bytes] | None = None) -> None:
             if jid in pending:
+                # Only a successful Redis transition provides this envelope.
+                # Nothing but the job ID goes through the Pub/Sub channel.
+                if receipt is not None:
+                    committed[jid] = receipt
                 notified.add(jid)
                 changed.set()
 
@@ -1386,13 +1401,28 @@ class QueueManager:
                 # the read. Preserve that cancellation before waiting again.
                 reader = current_task()
                 cancelling = reader.cancelling() if reader else 0
-                results = await self.get_results(check)
+                remote = [jid for jid in check if jid not in committed]
+                if len(remote) == len(check):
+                    results = await self.get_results(check)
+                else:
+                    by_id = (
+                        dict(zip(remote, await self.get_results(remote), strict=True))
+                        if remote
+                        else {}
+                    )
+                    results = [
+                        by_id[jid]
+                        if jid in by_id
+                        else self._decode_result(jid, *committed.pop(jid))
+                        for jid in check
+                    ]
                 _check_cancelled(cancelling)
                 ready = [r for r in results if r is not None]
                 if ready:
                     # The transport may pause at yield, even on the last page.
                     for r in ready:
                         pending.pop(r.job_id)
+                        committed.pop(r.job_id, None)
                         unsubscribe(r.job_id)
                     yield ready
         finally:
