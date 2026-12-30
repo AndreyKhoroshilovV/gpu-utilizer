@@ -1,5 +1,7 @@
 # Distributed placement at 1 to 1,000 agents
 
+[End-to-end tests with a shared queue](queue-measurements.md) · [Recovery drill](recovery.md)
+
 [Русский](scale.ru.md) · [Batch reservations](#batch-reservations) · [Raw measurements](cluster-scale.json) · [Benchmark](../scripts/cluster_benchmark.py)
 
 **Synthetic control plane.** One Python process simulated 1–8 GPUs per agent. Each topology used a fresh password-protected Redis 8.12.2 child on loopback. Agents acquired real leases and published device inventories through `AgentRegistry`. The client used `DeviceIndex.select` and the queue's Lua claim with both device ownership and report revision checks. No CUDA work ran during this test.

@@ -2,7 +2,7 @@
 
 [Русский](operations.ru.md)
 
-[Quick start](../README.md) · [Dashboard](dashboard.md) · [CI and dual-GPU tests](ci.md) · [Benchmarks](benchmark.md)
+[Quick start](../README.md) · [Dashboard](dashboard.md) · [CI and dual-GPU tests](ci.md) · [Benchmarks](benchmark.md) · [Backup, restore and rollback](recovery.md)
 
 ## Adaptive scheduling
 

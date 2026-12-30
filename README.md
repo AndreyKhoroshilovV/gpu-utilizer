@@ -1,9 +1,9 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![PyPI 0.4.0](https://img.shields.io/badge/PyPI-0.4.0-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.4.0/)
-[![Windows CUDA tests — 1903 passed, 4 skipped](https://img.shields.io/badge/Windows_CUDA-1903_passed_%C2%B7_4_skipped-18794E?logo=pytest&logoColor=white)](#what-remains-untested)
-[![Windows and Linux line coverage 100%](https://img.shields.io/badge/coverage_Windows_%2B_Linux-100%25-16845E)](docs/ci.md#code-coverage)
+[![PyPI 0.4.1](https://img.shields.io/badge/PyPI-0.4.1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.4.1/)
+[![v0.4.0 Windows CUDA tests — 1903 passed, 4 skipped](https://img.shields.io/badge/v0.4.0_Windows_CUDA-1903_passed_%C2%B7_4_skipped-18794E?logo=pytest&logoColor=white)](#what-remains-untested)
+[![v0.4.0 Windows and Linux line coverage 100%](https://img.shields.io/badge/v0.4.0_coverage_Windows_%2B_Linux-100%25-16845E)](docs/ci.md#code-coverage)
 [![Ruff and ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#development)
 [![MIT license](https://img.shields.io/badge/license-MIT-346AAF)](LICENSE)
 
@@ -46,7 +46,9 @@ The queue runs in your process without Redis or credentials. This example sums i
 
 [Русский](README.ru.md) · [Quick start](#quick-start) · [Dashboard](#local-api) · [Local API](#local-api) · [Architecture](#architecture) · [Handlers](#write-a-handler) · [PyTorch](#run-pytorch-inference) · [Access and SSO](docs/auth.md) · [Benchmarks](#benchmarks) · [Configuration](#configuration) · [Development](#development)
 
-[Install 0.4.0 with pip or uv](#installation-and-redis-server) · [Testing limits](#what-remains-untested) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Install 0.4.1 with pip or uv](#installation-and-redis-server) · [Testing limits](#what-remains-untested) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+[Feature comparison](#feature-comparison) · [Enable joint tuning](#enable-joint-tuning)
 
 ## Why queue GPU work?
 
@@ -68,6 +70,41 @@ Different `user_id` values normally mean separate batches. To process all three 
 Like [Sidekiq](https://github.com/sidekiq/sidekiq/wiki/The-Basics), a background job queue for Ruby, GPU Utilizer in server mode uses Redis to hand jobs off to workers. When assigning a job, the scheduler checks which workers already have the model loaded and estimates how much GPU memory the job will need.
 
 A queue helps most when requests arrive in bursts or several models share a GPU. For an occasional request, calling a model that’s already loaded may be faster. Measure both wait time and jobs per second. In [one of our benchmarks](#benchmarks), adding a fourth worker reduced throughput.
+
+## Feature comparison
+
+✅ Built-in support. 🟡 Partial support, extra configuration or an integration. ➖ No direct equivalent in the base package.
+
+| Feature | GPU Utilizer 0.4 | Celery | Triton | Ray Serve | BentoML |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Background jobs and results by ID | ✅ | ✅ | ➖ | ✅ | ✅ |
+| Queue survives service restart | ✅ | ✅ | ➖ | 🟡 | ➖ |
+| Dynamic batching | ✅ | 🟡 | ✅ | ✅ | ✅ |
+| Adaptive batch size | ✅ | ➖ | 🟡 | 🟡 | ✅ |
+| Routing to a loaded model | ✅ | ➖ | 🟡 | ✅ | 🟡 |
+| Placement based on free VRAM | ✅ | ➖ | 🟡 | 🟡 | 🟡 |
+| Model caching and eviction | ✅ | ➖ | 🟡 | ✅ | 🟡 |
+| Autoscaling | ✅ | ✅ | 🟡 | ✅ | 🟡 |
+| [Joint tuning of workers, batching, CPU and prefetch](#enable-joint-tuning) | ✅ | ➖ | 🟡 | 🟡 | ➖ |
+| Periodic jobs | ✅ | ✅ | ➖ | 🟡 | 🟡 |
+| Processing pipelines | ✅ | ✅ | ✅ | ✅ | ✅ |
+| User and project quotas | ✅ | 🟡 | ➖ | 🟡 | 🟡 |
+| OAuth/OIDC and API key management | ✅ | ➖ | ➖ | 🟡 | 🟡 |
+| In-process Python execution | ✅ | 🟡 | ✅ | 🟡 | ✅ |
+
+GPU Utilizer covers both local and server modes. A check mark can require explicit opt-in. The Redis queue survives service restarts as long as Redis keeps its data. Local jobs disappear when the Python process exits.
+
+[Single-GPU benchmark against PyTorch and Celery](#four-models-on-one-gpu).
+
+<details>
+<summary>How the other systems handle these features</summary>
+
+- **Celery** uses a broker and a result backend for [retrieval by ID](https://docs.celeryq.dev/en/stable/reference/celery.result.html). It supports [worker autoscaling](https://docs.celeryq.dev/en/stable/userguide/workers.html#autoscaling). [celery-batches](https://celery-batches.readthedocs.io/en/latest/) adds buffering for batch handlers.
+- **Triton** offers [dynamic batching](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/batcher.html), [model management](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/model_management.html) and an [in-process Python API](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/client_guide/in_process.html). Its [tuning tools](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/performance_tuning.html) can compare instance counts and batch sizes offline.
+- **Ray Serve** uses a task processor for [asynchronous jobs](https://docs.ray.io/en/latest/serve/asynchronous-inference.html). Its default adapter uses Celery. [Model multiplexing](https://docs.ray.io/en/latest/serve/model-multiplexing.html) routes requests to replicas with the model in memory. [Batch limits](https://docs.ray.io/en/latest/serve/advanced-guides/dyn-req-batch.html) can change at runtime.
+- **BentoML** provides [adaptive batching](https://docs.bentoml.org/en/latest/get-started/adaptive-batching.html). Its [local task queue](https://docs.bentoml.org/en/latest/get-started/async-task-queues.html) loses queued jobs and results on restart. [BentoCloud](https://docs.bentoml.org/en/bentocloud/scale-with-bentocloud/scaling/autoscaling.html) provides autoscaling.
+
+</details>
 
 ## Quick start
 
@@ -103,21 +140,76 @@ Stop the stack with `docker compose down` or `docker compose -f docker-compose.d
 
 If you only want to test a Python function, the [in-process queue](#experiment-in-one-python-process) needs no services. Its jobs disappear when Python exits.
 
-### Installation and Redis server
+### Enable joint tuning
 
-To run the server outside Docker, install the [package from PyPI](https://pypi.org/project/gpu-utilizer/0.4.0/) in a virtual environment with pip, or add it to an existing uv project.
+The Redis scheduler can tune worker count, batch size, CPU preparation and prefetch depth together. **`ADAPTIVE_CPU` is off by default.** For one GPU and eight available CPU threads, put these settings in the agent’s `.env`.
+
+```dotenv
+AUTO_SCALING=true
+ADAPTIVE_SCHEDULING=true
+ADAPTIVE_CPU=true
+CPU_BUDGET=8
+MIN_WORKERS=1
+MAX_WORKERS=2
+HANDLER_MODULES='["tasks"]'
+```
+
+Save this example as `tasks.py`. Opt in with all four `"auto"` options on a trusted handler. This example sums inputs on the CPU. For inference, replace the function body and declare the actual memory requirements.
+
+```python
+from gpu_utilizer import gpu_task
+
+
+def prepare_row(ctx, row):
+    return [float(value) for value in row]
+
+
+@gpu_task(
+    "numbers.sum", batch_size="auto", max_batch_size=16,
+    concurrency="auto", prepare=prepare_row, prepare_workers="auto", prefetch="auto",
+    microbatch_size=4, memory_mb=0,
+)
+def sum_rows(ctx, rows):
+    return [sum(row) for row in rows]
+```
+
+With the repository’s Docker Compose setup, save the file as `examples/tasks.py` instead, set `HANDLER_MODULES='["examples.tasks"]'` and run `docker compose up -d --build scheduler`. Compose mounts `examples/` read-only. For a Python deployment, restart the agent from the directory containing `tasks.py`.
+
+With `GPU_UTIL_URL` and `API_KEY` set in the client, import `sum_rows` from the same module. `sum_rows.map([[1, 2], [3, 4], [5, 6]]).get(timeout=30)` should return `[3.0, 7.0, 11.0]`.
+
+That checks the connection. For joint tuning, keep the queue busy. Microbatches of four let preparation overlap computation. With diagnostic access, open the [agent reports](http://127.0.0.1:8000/agents) and inspect `metrics.scheduling.devices` and `metrics.cluster.cpu` on your agent. A fixed `max_concurrent_batches` disables joint tuning for that handler. [How CPU budgets work](docs/cpu-tuning.md).
+
+### Live CUDA demo and queue optimizer
+
+Use an idle GPU and a CUDA build of PyTorch in the [environment with GPU Utilizer 0.4.1](#installation-and-redis-server). These commands start private Redis instances. Install `redis-server` or run `docker pull redis:7-alpine` once with Docker running.
 
 ```shell
-python -m pip install "gpu-utilizer==0.4.0"
+gpu-util demo --gpu
+gpu-util optimize --output measurements.json
+gpu-util recommend measurements.json --jobs 10000 --hourly-rate 0.50 --warm
+```
+
+From a checkout, prefix each command with `uv run --extra pytorch`. The example uses `--hourly-rate 0.50` as a placeholder price per GPU-hour.
+
+The demo opens a read-only dashboard. Watch the queue combine requests and the worker split batches into CUDA forward passes. The classifier learns 64 clean frequencies locally and checks every prediction on a signal with interference. Stop with Ctrl+C, or add `--no-browser --waves 10` for a terminal check.
+
+By default, `optimize` compares the same classifier at several worker counts and batch sizes. Use `--device cpu` for a CPU check. [Measure your own handler and save a configuration](docs/cpu-tuning.md#measure-a-handler-before-deployment) with `--handler`, `--inputs` and optional `--apply`. The online scheduler can [remember failed trials across restarts](docs/cpu-tuning.md#replica-trial-history).
+
+### Installation and Redis server
+
+To run the server outside Docker, install the [package from PyPI](https://pypi.org/project/gpu-utilizer/0.4.1/) in a virtual environment with pip, or add it to an existing uv project.
+
+```shell
+python -m pip install "gpu-utilizer==0.4.1"
 ```
 
 ```shell
-uv add "gpu-utilizer==0.4.0"
+uv add "gpu-utilizer==0.4.1"
 ```
 
 In a uv project, run CLI commands with `uv run`, for example `uv run gpu-util --version`.
 
-[GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.4.0) also provides the source archive, SHA-256 checksums and optional [native wheels](docs/native.md) for Windows x64 on CPython 3.11 and 3.14.
+[GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.4.1) also provides the source archive, SHA-256 checksums and optional [native wheels](docs/native.md) for Windows x64 on CPython 3.11 and 3.14.
 
 For the server, start with Python 3.11 or 3.12 and Redis 7+ with Lua support. The [starter project](#create-a-project-without-the-repository) runs on CPU. [GPU inference](#run-pytorch-inference) uses the same submission API.
 
@@ -240,7 +332,7 @@ In Bash, run `ALLOW_UNAUTHENTICATED=true gpu-util demo`. Anyone who can reach th
 
 ### Experiment in one Python process
 
-With Python 3.11+ and [GPU Utilizer 0.4.0](#installation-and-redis-server) installed, leave `GPU_UTIL_URL` unset to try `@gpu` locally. From a source checkout, run the [example](examples/zero_config.py) with uv.
+With Python 3.11+ and [GPU Utilizer 0.4.1](#installation-and-redis-server) installed, leave `GPU_UTIL_URL` unset to try `@gpu` locally. From a source checkout, run the [example](examples/zero_config.py) with uv.
 
 ```shell
 uv run --locked gpu-util run examples.zero_config
@@ -280,6 +372,8 @@ uv run --locked --extra pytorch gpu-util run examples.auto_batch
 | Share a persistent queue | Install the handler on the workers and call `gpu.connect(url, api_key=key)` before submission. |
 
 Local jobs live only as long as the process. Use a [Redis-backed server](docs/operations.md) for recovery, scheduled jobs and the dashboard. See [local execution and remote routing](docs/local.md) for the details.
+
+See [backup, restore and rollback](docs/recovery.md) for the operator checklist and a two-minute isolated test.
 
 ### Native wheel and CinderX
 
@@ -478,6 +572,28 @@ Check `telemetry_available` before trusting memory figures. Development mode can
 
 ### Long-running jobs
 
+**Cancellation is terminal.** In a Redis worker, poll `ctx.is_cancelled()` between steps. This reads shared memory synchronously. A successful cancellation sets `CANCELLED` in Redis immediately. A later result or checkpoint from that attempt cannot change the status.
+
+```python
+@gpu_task("export")
+def export(ctx, rows):
+    with open_export(ctx.job_id) as sink:
+        for row in rows:
+            if ctx.is_cancelled():
+                sink.save_partial()
+                return None
+            sink.write(row)
+        return sink.finish()
+```
+
+`open_export` stands for your own storage context manager. Save any partial state there and release resources on exit. The agent gives a fully cancelled dispatch `CANCELLATION_GRACE_PERIOD` seconds after signalling the worker (default `1`, `0` stops immediately). If it still runs, the agent terminates the child. Existing execution timeouts still apply. A forced stop can bypass cleanup.
+
+For a batch, check `ctx.batch[i].is_cancelled()` for each input and keep result positions aligned, using `None` for skipped inputs. The outer `ctx.is_cancelled()` becomes true when the entire current microbatch is cancelled. Live siblings in the same dispatch keep their process. Local in-process jobs can be cancelled only while queued.
+
+When constructing the scheduler directly, use e.g. `GPUScheduler(queue, cancellation_grace_period=2.5)`. Each signal targets a specific attempt. A lost lease alone cannot confirm cancellation. Once the last active sibling is gone, a batch with a lost lease stops immediately.
+
+**Preemption is resumable.**
+
 A handler registered with `@gpu_task("train", resumable=True)` can check `ctx.should_yield()` periodically. Save progress with `ctx.checkpoint(step=i + 1, progress=fraction)` and return `ctx.yield_task()` to release the worker. The queue receives the checkpoint when the function returns. A later attempt can read `ctx.task.resume_state` or `ctx.resume_from`.
 
 Store weights separately and checkpoint their reference. Yielding is cooperative and cannot interrupt a running CUDA kernel. See [sum_range](examples/jobs.py).
@@ -564,7 +680,7 @@ Use `gpu-util cluster status` with an administrator credential. Try `gpu-util cl
 Prebuilt Linux x64 images are available from [GitHub Container Registry](https://github.com/AndreyKhoroshilovV/gpu-utilizer/pkgs/container/gpu-utilizer). Choose `api` for the API and dashboard, `cuda12` for CuPy, or `pytorch` for PyTorch.
 
 ```shell
-docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.4.0-api
+docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.4.1-api
 ```
 
 Configure `ADMIN_API_KEY` or [an identity provider](docs/auth.md) before starting the API. Use HTTPS and gRPC with TLS across the network. Restrict Redis access and run only trusted handlers.
@@ -608,14 +724,32 @@ Run `gpu-util --help` for commands including `submit`, `history`, `dead`, `retry
 
 ## Benchmarks
 
-These measurements come from one GeForce RTX 3070 with 8 GiB of VRAM. The short test starts with a full queue. The longer test uses a continuous stream of jobs and a different set of models.
+[Queue overhead and multi-agent tests](docs/queue-measurements.md) · [Redis recovery and backup drill](docs/recovery.md)
+
+All measurements below used a single GeForce RTX 3070 with 8 GiB of VRAM. Models, traffic and warmup conditions differ between experiments.
+
+### Four models on one GPU
+
+We mixed Whisper Tiny, BiRefNet Lite, Real-ESRGAN x4plus and Stable Diffusion Tiny. The first run used a development checkout. We repeated all five modes with the [0.4.0 package from PyPI](https://pypi.org/project/gpu-utilizer/0.4.0/). Each number is the median of three runs.
+
+Throughput uses a saturated queue with 16 requests in flight. On-time rate and p95 use a separate stream of 1,227 requests per mode across the three runs, at a nominal 6.699 requests/s. Each model had its own deadline.
+
+| Mode | Overnight jobs/s | Replay jobs/s | Replay on time | Replay p95 |
+| --- | ---: | ---: | ---: | ---: |
+| GPU Utilizer, one worker | 17.48 | 15.77 | 91.56% | 387.4 ms |
+| GPU Utilizer, joint tuning | 17.78 | 12.23 | 92.07% | 367.2 ms |
+| GPU Utilizer, two workers | 18.17 | 14.35 | 94.88% | 329.0 ms |
+| PyTorch, manual batches | 16.93 | 15.22 | 90.16% | 384.1 ms |
+| Celery + Redis, manual batches | 16.28 | 14.15 | 87.47% | 456.7 ms |
+
+One fixed worker had the highest median throughput in the PyPI replay. Two prewarmed workers had the best on-time rate at 94.88%, just below the 95% target. The adaptive configuration’s overnight lead over manual batching did not repeat. [Method, ranges and per-run data](docs/load.md#four-models-with-manual-batching).
 
 ### What does batching buy you?
 
 [ResNet-18 on the same 64 JPEGs](docs/load.md#comparing-queues). Median images/s over three warm passes. Both queues used one worker with Redis on the same host.
 
 | Work sent by the caller | GPU Utilizer | Celery solo | Direct PyTorch |
-|---|---:|---:|---:|
+| --- | ---: | ---: | ---: |
 | 64 single images, batching off | 69.1 | 84.7 | 140.7 |
 | 8 prebuilt batches of 8 | 218.5 | 124.9 | 352.7 |
 | 64 single images, scheduler groups them into batches of 8 | 183.6 | — | — |
@@ -658,10 +792,10 @@ Compare throughput, tail latency and peak memory on your own workload. The [benc
 
 ## What remains untested
 
-**[100% Python line coverage](docs/ci.md#code-coverage)** across Windows and Linux on December 30, 2026. Together the runs exercised all 18,101 measured lines in `gpu_utilizer`.
+The 0.4.0 release checks reached **[100% Python line coverage](docs/ci.md#code-coverage)** across Windows and Linux on December 30, 2026. Together the runs exercised all 18,101 measured lines in `gpu_utilizer`.
 
 | Test run | Passed | Skipped | Excluded |
-|---|---:|---:|---:|
+| --- | ---: | ---: | ---: |
 | [Windows, RTX 3070, CUDA 13.2 and load tests](docs/ci.md#full-suite-with-cuda) | 1,903 | 4 | 0 |
 | [Linux, CPU PyTorch and Redis in Docker](docs/ci.md#linux-cpu-check) | 1,877 | 16 | 14 GPU tests |
 
@@ -730,6 +864,7 @@ Set environment variables or use a `.env` file. Encode lists and dictionaries as
 | `SCHEDULING_POLICY` | `priority` | Strict priority, weighted `fair_share` (8/4/2/1/1) or shortest job first (`sjf`) within a class |
 | `ADAPTIVE_SCHEDULING`, `PERSIST_PROFILES`, `PREDICTIVE_WARMUP` | `true` for each | Tune workloads, save profiles in Redis and warm up likely models |
 | `ENABLE_PREEMPTION` | `true` | Request that a resumable job yield |
+| `CANCELLATION_GRACE_PERIOD` | `1` s | Cleanup time after signalling cancellation of the last active member. Use `0` for immediate interruption |
 | `MAX_QUEUE_SIZE`, `MAX_SCHEDULED_SIZE` | `10000` each | Separate active and scheduled limits per priority |
 | `USER_LIMIT`, `TEAM_LIMIT`, `PROJECT_LIMIT` | Unset | Concurrent jobs per supplied ID |
 | `HANDLER_LIMITS` | `{}` | Active job limits by handler, e.g. `{"vision.classify":8}` |

@@ -1,0 +1,960 @@
+{
+  "date": "2026-12-30",
+  "revision": "c9c00c5d0ddc7f98d5c12de3351131b9862090ec",
+  "scope": "Source build before the additional cancelled batch item finalization guard. The drill ran single jobs without batching.",
+  "fault_tests": {
+    "columns": [
+      "case",
+      "status",
+      "observed_ms",
+      "recovery_ms",
+      "metrics"
+    ],
+    "timing": "Both times start at injection. Each PASS has successful before and after controls. The recovery marker precedes the final control.",
+    "linux": {
+      "python": "3.12.16",
+      "redis": "8.0.2",
+      "source_sha256": "12ed6e43e48b37fcc4711bac5f9df1ac7a3d9eac268f292ba615ed8cb3992071",
+      "selection": "test_fault_*.py",
+      "counts": {
+        "PASS": 102,
+        "FAIL": 0,
+        "SKIP": 2
+      },
+      "rows": [
+        ["test_fault_aof.test_aof_process_restart_rejects_stale_attempt", "PASS", 26.1457, 2042.9751, {"jobs": 34, "stale_rejected": 1}],
+        ["test_fault_cuda.test_runtime_recovers_after_injected_oom", "SKIP", null, null, {}],
+        ["test_fault_files.test_weight_io_error[partial-write]", "PASS", 8.8124, 9.829, {"attempts": 2, "bytes": 29}],
+        ["test_fault_files.test_weight_io_error[victim-unlink]", "PASS", 3.8085, 4.7756, {"attempts": 2, "bytes": 29}],
+        ["test_fault_files.test_busy_weight_destination", "PASS", 3.3841, 4.5733, {"attempts": 2}],
+        ["test_fault_files.test_busy_weight_staging_is_never_served", "PASS", 2.1745, 3.2285, {"attempts": 2, "bytes": 29}],
+        ["test_fault_files.test_competing_weight_mappings", "PASS", 0.453, 1.2977, {"attempts": 2, "bytes": 29}],
+        ["test_fault_files.test_weight_publisher_exit[before-rename]", "PASS", 11.9891, 13.5642, {"attempts": 2, "bytes": 29}],
+        ["test_fault_files.test_weight_publisher_exit[after-rename]", "PASS", 10.3798, 10.9005, {"attempts": 1, "bytes": 29}],
+        ["test_fault_files.test_artifact_write_preserves_previous_blob[short-write-put]", "PASS", 0.3578, 2.29, {"attempts": 2}],
+        ["test_fault_files.test_artifact_write_preserves_previous_blob[short-write-put-stream]", "PASS", 0.7282, 4.24, {"attempts": 2}],
+        ["test_fault_files.test_artifact_write_preserves_previous_blob[no-space-put]", "PASS", 0.2635, 2.4259, {"attempts": 2}],
+        ["test_fault_files.test_artifact_write_preserves_previous_blob[no-space-put-stream]", "PASS", 0.5386, 3.9442, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[reset-http-async]", "PASS", 0.09, 0.3616, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[reset-http-sync]", "PASS", 0.2784, 0.8789, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[reset-grpc-async]", "PASS", 0.5199, 3.8694, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[reset-grpc-sync]", "PASS", 1.1635, 5.9153, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[early-eof-http-async]", "PASS", 0.0726, 0.3225, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[early-eof-http-sync]", "PASS", 0.2536, 1.316, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[early-eof-grpc-async]", "PASS", 0.4189, 2.8783, {"attempts": 2}],
+        ["test_fault_files.test_interrupted_download[early-eof-grpc-sync]", "PASS", 1.1078, 5.3645, {"attempts": 2}],
+        ["test_fault_files.test_busy_artifact_staging_cleanup", "SKIP", null, null, {}],
+        ["test_fault_files.test_artifact_writer_exit_during_retention", "PASS", 11.7525, 26.9288, {"attempts": 2}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[temporary-127]", "PASS", 32.3794, 89.2348, {"jobs": 127, "handler_items": 127, "simulated_seconds": 29.99}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[temporary-128]", "PASS", 32.7689, 83.116, {"jobs": 128, "handler_items": 128, "simulated_seconds": 29.99}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[temporary-129]", "PASS", 32.8449, 86.8641, {"jobs": 129, "handler_items": 129, "simulated_seconds": 29.99}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[temporary-207]", "PASS", 71.4744, 188.1901, {"jobs": 207, "handler_items": 207, "simulated_seconds": 29.99}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[temporary-257]", "PASS", 93.0092, 230.5336, {"jobs": 257, "handler_items": 257, "simulated_seconds": 29.99}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[persistent-127]", "PASS", 39.8083, 201.0071, {"jobs": 127, "handler_items": 0, "simulated_seconds": 30.0}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[persistent-128]", "PASS", 29.6613, 210.033, {"jobs": 128, "handler_items": 0, "simulated_seconds": 30.0}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[persistent-129]", "PASS", 35.7775, 277.6475, {"jobs": 129, "handler_items": 0, "simulated_seconds": 30.0}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[persistent-207]", "PASS", 52.9601, 298.0734, {"jobs": 207, "handler_items": 0, "simulated_seconds": 30.0}],
+        ["test_fault_pressure.test_blocked_pages_keep_original_budget[persistent-257]", "PASS", 58.8483, 377.8095, {"jobs": 257, "handler_items": 0, "simulated_seconds": 30.0}],
+        ["test_fault_pressure.test_exact_capacity[1220-768-896-1347]", "PASS", 1.8934, 2.2321, {"free": 1220, "reserve": 768, "reclaimable": 896, "required": 1347}],
+        ["test_fault_pressure.test_exact_capacity[1220-768-896-1348]", "PASS", 2.2849, 2.8995, {"free": 1220, "reserve": 768, "reclaimable": 896, "required": 1348}],
+        ["test_fault_pressure.test_exact_capacity[1220-768-896-1349]", "PASS", 1.1382, 5.1739, {"free": 1220, "reserve": 768, "reclaimable": 896, "required": 1349}],
+        ["test_fault_pressure.test_exact_capacity[1220-768-896-1411]", "PASS", 1.187, 4.1825, {"free": 1220, "reserve": 768, "reclaimable": 896, "required": 1411}],
+        ["test_fault_pressure.test_exact_capacity[1220-768-896-1412]", "PASS", 0.9819, 4.0706, {"free": 1220, "reserve": 768, "reclaimable": 896, "required": 1412}],
+        ["test_fault_pressure.test_exact_capacity[1220-768-896-1413]", "PASS", 1.7448, 4.5834, {"free": 1220, "reserve": 768, "reclaimable": 896, "required": 1413}],
+        ["test_fault_pressure.test_exact_capacity[660-256-37-450]", "PASS", 1.3288, 3.8007, {"free": 660, "reserve": 256, "reclaimable": 37, "required": 450}],
+        ["test_fault_pressure.test_exact_capacity[980-100-0-880]", "PASS", 1.9326, 2.3681, {"free": 980, "reserve": 100, "reclaimable": 0, "required": 880}],
+        ["test_fault_pressure.test_exact_capacity[2048-320-13-1840]", "PASS", 1.32, 4.535, {"free": 2048, "reserve": 320, "reclaimable": 13, "required": 1840}],
+        ["test_fault_pressure.test_busy_device_is_not_a_memory_vote", "PASS", 1.5644, 4.1255, {}],
+        ["test_fault_pressure.test_persistent_deficit_requires_eligible_peer", "PASS", 4.6386, 7.4818, {"votes": 2}],
+        ["test_fault_pressure.test_cpu_offload_deficit_leaves_device_copy_live", "PASS", 0.1014, 0.1258, {}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-request-submit]", "PASS", 1.0522, 10.6398, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-request-claim]", "PASS", 1.6494, 8.6185, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-request-renew]", "PASS", 2.0852, 7.4496, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-request-commit]", "PASS", 1.9947, 413.4586, {"jobs": 1, "attempts": 2, "launches": 2, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-request-cancel]", "PASS", 1.5509, 7.1998, {"jobs": 1, "attempts": 1, "launches": 0, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-request-read-result]", "PASS", 1.4778, 5.053, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-reply-submit]", "PASS", 1.9004, 8.5026, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-reply-claim]", "PASS", 1.2539, 414.9785, {"jobs": 1, "attempts": 2, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-reply-renew]", "PASS", 1.3667, 6.3069, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-reply-commit]", "PASS", 1.8904, 7.0828, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": null}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-reply-cancel]", "PASS", 2.3497, 7.2862, {"jobs": 1, "attempts": 1, "launches": 0, "driver_calls": 1, "acknowledged": null}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[pool-default-lost-reply-read-result]", "PASS", 1.7532, 5.5094, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 1, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-request-submit]", "PASS", 1.8916, 8.3924, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-request-claim]", "PASS", 1.1709, 6.8271, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-request-renew]", "PASS", 1.358, 6.4036, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-request-commit]", "PASS", 1.4144, 5.8765, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-request-cancel]", "PASS", 1.4819, 6.9794, {"jobs": 1, "attempts": 1, "launches": 0, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-request-read-result]", "PASS", 2.0285, 6.1314, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-reply-submit]", "PASS", 1.4357, 7.6849, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-reply-claim]", "PASS", 1.2032, 6.1236, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-reply-renew]", "PASS", 1.2175, 5.86, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-reply-commit]", "PASS", 1.5557, 5.5996, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": false}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-reply-cancel]", "PASS", 1.9638, 6.3595, {"jobs": 1, "attempts": 1, "launches": 0, "driver_calls": 2, "acknowledged": false}],
+        ["test_fault_redis.test_redis_ambiguous_round_trip[retry-once-lost-reply-read-result]", "PASS", 2.4893, 6.5021, {"jobs": 1, "attempts": 1, "launches": 1, "driver_calls": 2, "acknowledged": true}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[pool-default-lost-request-claim]", "PASS", 6.7335, 44.1326, {"jobs": 65, "attempts": 65, "launches": 65, "driver_calls": 1}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[pool-default-lost-request-commit]", "PASS", 9.2644, 474.4221, {"jobs": 65, "attempts": 130, "launches": 130, "driver_calls": 1}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[pool-default-lost-reply-claim]", "PASS", 5.8215, 484.6385, {"jobs": 65, "attempts": 130, "launches": 65, "driver_calls": 1}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[pool-default-lost-reply-commit]", "PASS", 7.3724, 16.0752, {"jobs": 65, "attempts": 65, "launches": 65, "driver_calls": 1}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[retry-once-lost-request-claim]", "PASS", 5.8386, 37.086, {"jobs": 65, "attempts": 65, "launches": 65, "driver_calls": 2}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[retry-once-lost-request-commit]", "PASS", 8.6008, 36.7599, {"jobs": 65, "attempts": 65, "launches": 65, "driver_calls": 2}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[retry-once-lost-reply-claim]", "PASS", 6.3169, 35.0906, {"jobs": 65, "attempts": 65, "launches": 65, "driver_calls": 2}],
+        ["test_fault_redis.test_redis_pipeline_round_trip[retry-once-lost-reply-commit]", "PASS", 6.6861, 18.0056, {"jobs": 65, "attempts": 65, "launches": 65, "driver_calls": 2}],
+        ["test_fault_redis.test_sdk_submission_page[http-lost-request-keyed]", "PASS", 22.6163, 258.1052, {"jobs": 258, "attempts": 258, "confirmed": 258, "calls": 3}],
+        ["test_fault_redis.test_sdk_submission_page[http-lost-request-mixed]", "PASS", 24.7188, 214.6804, {"jobs": 256, "attempts": 256, "confirmed": 256, "calls": 2}],
+        ["test_fault_redis.test_sdk_submission_page[http-lost-request-limited]", "PASS", 22.8997, 266.4964, {"jobs": 257, "attempts": 257, "confirmed": 257, "calls": 3}],
+        ["test_fault_redis.test_sdk_submission_page[http-lost-reply-keyed]", "PASS", 10.375, 262.1656, {"jobs": 258, "attempts": 258, "confirmed": 258, "calls": 3}],
+        ["test_fault_redis.test_sdk_submission_page[http-lost-reply-mixed]", "PASS", 14.8049, 189.6975, {"jobs": 258, "attempts": 258, "confirmed": 256, "calls": 2}],
+        ["test_fault_redis.test_sdk_submission_page[http-lost-reply-limited]", "PASS", 10.5672, 238.9353, {"jobs": 257, "attempts": 257, "confirmed": 257, "calls": 3}],
+        ["test_fault_redis.test_sdk_submission_page[grpc-lost-request-keyed]", "PASS", 12.092, 243.7537, {"jobs": 258, "attempts": 258, "confirmed": 258, "calls": 3}],
+        ["test_fault_redis.test_sdk_submission_page[grpc-lost-request-mixed]", "PASS", 10.4718, 181.7741, {"jobs": 256, "attempts": 256, "confirmed": 256, "calls": 2}],
+        ["test_fault_redis.test_sdk_submission_page[grpc-lost-request-limited]", "PASS", 12.6583, 259.0448, {"jobs": 257, "attempts": 257, "confirmed": 257, "calls": 3}],
+        ["test_fault_redis.test_sdk_submission_page[grpc-lost-reply-keyed]", "PASS", 11.3078, 247.7015, {"jobs": 258, "attempts": 258, "confirmed": 258, "calls": 3}],
+        ["test_fault_redis.test_sdk_submission_page[grpc-lost-reply-mixed]", "PASS", 11.5549, 196.8243, {"jobs": 258, "attempts": 258, "confirmed": 256, "calls": 2}],
+        ["test_fault_redis.test_sdk_submission_page[grpc-lost-reply-limited]", "PASS", 10.7348, 258.2093, {"jobs": 257, "attempts": 257, "confirmed": 257, "calls": 3}],
+        ["test_fault_redis.test_sdk_result_page[http-lost-request]", "PASS", 0.8549, 28.5085, {"jobs": 258, "attempts": 258, "calls": 4}],
+        ["test_fault_redis.test_sdk_result_page[http-lost-reply]", "PASS", 0.6027, 37.1122, {"jobs": 258, "attempts": 258, "calls": 4}],
+        ["test_fault_redis.test_sdk_result_page[grpc-lost-request]", "PASS", 0.9399, 108.3867, {"jobs": 258, "attempts": 258, "calls": 3}],
+        ["test_fault_redis.test_sdk_result_page[grpc-lost-reply]", "PASS", 0.7155, 107.209, {"jobs": 258, "attempts": 258, "calls": 3}],
+        ["test_fault_restart.test_restart_recovers_only_manual_snapshot", "PASS", 21.4175, 27.7083, {"attempts": 2, "lost_submissions": 1}],
+        ["test_fault_worker.test_worker_death_outside_ipc[reserve]", "PASS", 13.3968, 2705.0289, {"attempts": 1, "runs": 1, "effects": 1}],
+        ["test_fault_worker.test_worker_death_outside_ipc[claim]", "PASS", 17.9142, 2601.44, {"attempts": 1, "runs": 1, "effects": 1}],
+        ["test_fault_worker.test_worker_death_outside_ipc[before commit]", "PASS", 13.6715, 2850.6419, {"attempts": 1, "runs": 1, "effects": 1}],
+        ["test_fault_worker.test_worker_death_before_reply[unkeyed-compute]", "PASS", 13.2967, 2705.6631, {"attempts": 2, "runs": 2, "effects": 2}],
+        ["test_fault_worker.test_worker_death_before_reply[unkeyed-artifact]", "PASS", 13.6497, 2440.1391, {"attempts": 2, "runs": 2, "effects": 2}],
+        ["test_fault_worker.test_worker_death_before_reply[keyed-compute]", "PASS", 13.192, 2423.7226, {"attempts": 2, "runs": 2, "effects": 1}],
+        ["test_fault_worker.test_worker_death_before_reply[keyed-artifact]", "PASS", 13.0372, 2526.7538, {"attempts": 2, "runs": 2, "effects": 1}],
+        ["test_fault_worker.test_static_pool_recovers_after_failed_restart", "PASS", 2648.4022, 5315.2035, {"workers": 1}],
+        ["test_fault_worker.test_device_lease_loss[after claim]", "PASS", 1.3418, 14.8037, {"attempts": 2, "runs": 1, "effects": 1, "job_lease_ms": 1000}],
+        ["test_fault_worker.test_device_lease_loss[before commit]", "PASS", 1.3967, 1010.0773, {"attempts": 2, "runs": 2, "effects": 1, "job_lease_ms": 1000}]
+      ],
+      "skip_reasons": {
+        "test_fault_cuda": "CUDA disabled",
+        "test_fault_files": "Windows file sharing required"
+      },
+      "aof_only_repeat": {
+        "counts": {
+          "PASS": 1,
+          "FAIL": 0,
+          "SKIP": 0
+        },
+        "rows": [
+          ["test_fault_aof.test_aof_process_restart_rejects_stale_attempt", "PASS", 73.2667, 2053.4371, {"jobs": 34, "stale_rejected": 1}]
+        ]
+      }
+    },
+    "windows": {
+      "python": "3.11.14",
+      "cuda": {
+        "torch": "2.16.0+cu132",
+        "gpu": "GeForce RTX 3070",
+        "fault": "Injected OOM after a real kernel",
+        "rows": [
+          ["test_fault_cuda.test_runtime_recovers_after_injected_oom", "PASS", 1.9656, 3.2982, {"launches": 2}]
+        ]
+      },
+      "busy_file": {
+        "rows": [
+          ["test_fault_files.test_busy_artifact_staging_cleanup", "PASS", 0.8258, 6.0033, {"attempts": 2}]
+        ]
+      }
+    }
+  },
+  "drill": {
+    "system": "Linux",
+    "arch": "x86_64",
+    "python": "3.12.16",
+    "redis_py": "8.2.1",
+    "source_sha256": "644a0d811d717d33d27db188ac291ce93c6d7ca81fb2dcdd2160458a865202c2",
+    "job_lease_s": 3,
+    "agent_lease_s": 15,
+    "retention_days": 7,
+    "redis": "8.0.2",
+    "cuda": {
+      "gpu": "GeForce RTX 3070",
+      "cupy": "14.2.0",
+      "device": 0,
+      "array": "256x256 int64"
+    },
+    "workload": "Integer doubling with an 8 ms delay for ordinary jobs. One worker, four ordinary jobs per second, plus fault probes.",
+    "protocol": "One 120 s trial per device and policy. CPU policies ran concurrently with a checkpoint at 38 active seconds and a resume. GPU policies ran sequentially without a pause.",
+    "shutdown_warning": "After forced agent death, Python resource_tracker reported five semaphores for cleanup at container exit. Long-term accumulation was not measured.",
+    "measurements": {
+      "ack": "Submission start to acknowledgement, ordinary jobs only.",
+      "end_to_end": "Scheduled arrival to result observation, ordinary jobs only.",
+      "first_s": "Injection to the first observed completion of an ordinary job due after injection.",
+      "stable_s": "Injection to the end of two consecutive 3 s windows, each with at least 11 such completions within 3 s of their scheduled arrival.",
+      "rpo_s": "Seconds from earliest missing acknowledgement to the audit cutoff, or zero if none were missing.",
+      "upgrade": "Drain and replacement on the same build.",
+      "peak_queue": "Maximum sampled pending count.",
+      "phases": "Nearest-rank medians over equal numbers of matched quiet intervals. The CuPy pool excludes other GPU allocations."
+    },
+    "runs": [
+      {
+        "device": "CPU",
+        "appendfsync": "everysec",
+        "status": "PASS",
+        "active_s": 120,
+        "load": 480,
+        "acknowledged": 504,
+        "terminal": 504,
+        "cancelled": 1,
+        "executions": 505,
+        "repeated_executions": 3,
+        "extra_effects": 1,
+        "extra_keyed_effects": 0,
+        "effect_errors": 0,
+        "checkpoint": {
+          "status": "PAUSED",
+          "active_s": 38,
+          "acknowledged": 158,
+          "terminal": 158,
+          "load": 152,
+          "restore": {
+            "receipts": 158,
+            "lost": 0,
+            "changed": 0,
+            "rpo_s": 0
+          }
+        },
+        "resume": {
+          "receipts": 158,
+          "lost": 0,
+          "changed": 0,
+          "rpo_s": 0
+        },
+        "restore": {
+          "receipts": 504,
+          "lost": 0,
+          "changed": 0,
+          "rpo_s": 0
+        },
+        "ms": {
+          "ack": {
+            "p50": 2.038,
+            "p95": 3.932,
+            "p99": 6.151
+          },
+          "end_to_end": {
+            "p50": 27.555,
+            "p95": 10374.347,
+            "p99": 15039.827
+          }
+        },
+        "events": [
+          {
+            "kind": "worker_unkeyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 2,
+            "first_s": 2.0112,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 53,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "worker_keyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 1.8278,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 119,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "agent",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 16.1241,
+            "stable_s": 21,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 189,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "redis",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 0.8825,
+            "stable_s": 6,
+            "redis_ready_s": 0.0685,
+            "audit": {
+              "receipts": 337,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "upgrade",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 5.6441,
+            "stable_s": 9,
+            "audit": {
+              "receipts": 417,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          }
+        ],
+        "sample_count": 23,
+        "steady_samples": 11,
+        "peak_redis_bytes": 4496000,
+        "peak_queue": 53,
+        "peak_cupy_pool_bytes": null,
+        "phases": {
+          "status": "PASS",
+          "intervals_per_phase": 5,
+          "first": {
+            "start_s": 10.081,
+            "end_s": 68.195,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 2922760,
+            "redis_core_pct": 1.166,
+            "aof_bytes": 971781,
+            "vram_reserved_bytes": null,
+            "p99_ms": 31.62,
+            "client": {
+              "rss_kib": 86160,
+              "fds": 17,
+              "threads": 1
+            },
+            "agent": {
+              "rss_kib": 85144,
+              "fds": 22,
+              "threads": 3
+            },
+            "worker": {
+              "rss_kib": 85072,
+              "fds": 10,
+              "threads": 1
+            },
+            "redis": {
+              "rss_kib": 16128,
+              "fds": 18,
+              "threads": 6
+            }
+          },
+          "last": {
+            "start_s": 78.237,
+            "end_s": 118.443,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 4033128,
+            "redis_core_pct": 1.206,
+            "aof_bytes": 3555019,
+            "vram_reserved_bytes": null,
+            "p99_ms": 34.274,
+            "client": {
+              "rss_kib": 85340,
+              "fds": 17,
+              "threads": 2
+            },
+            "agent": {
+              "rss_kib": 84932,
+              "fds": 19,
+              "threads": 3
+            },
+            "worker": {
+              "rss_kib": 85500,
+              "fds": 10,
+              "threads": 1
+            },
+            "redis": {
+              "rss_kib": 17280,
+              "fds": 17,
+              "threads": 6
+            }
+          }
+        }
+      },
+      {
+        "device": "CPU",
+        "appendfsync": "always",
+        "status": "PASS",
+        "active_s": 120,
+        "load": 480,
+        "acknowledged": 504,
+        "terminal": 504,
+        "cancelled": 1,
+        "executions": 505,
+        "repeated_executions": 3,
+        "extra_effects": 1,
+        "extra_keyed_effects": 0,
+        "effect_errors": 0,
+        "checkpoint": {
+          "status": "PAUSED",
+          "active_s": 38,
+          "acknowledged": 158,
+          "terminal": 158,
+          "load": 152,
+          "restore": {
+            "receipts": 158,
+            "lost": 0,
+            "changed": 0,
+            "rpo_s": 0
+          }
+        },
+        "resume": {
+          "receipts": 158,
+          "lost": 0,
+          "changed": 0,
+          "rpo_s": 0
+        },
+        "restore": {
+          "receipts": 504,
+          "lost": 0,
+          "changed": 0,
+          "rpo_s": 0
+        },
+        "ms": {
+          "ack": {
+            "p50": 4.019,
+            "p95": 6.191,
+            "p99": 9.322
+          },
+          "end_to_end": {
+            "p50": 32.098,
+            "p95": 10485.15,
+            "p99": 15061.219
+          }
+        },
+        "events": [
+          {
+            "kind": "worker_unkeyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 2,
+            "first_s": 2.0146,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 53,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "worker_keyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 1.8492,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 119,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "agent",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 16.133,
+            "stable_s": 21,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 189,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "redis",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 0.8995,
+            "stable_s": 6,
+            "redis_ready_s": 0.0401,
+            "audit": {
+              "receipts": 337,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "upgrade",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 5.7142,
+            "stable_s": 12,
+            "audit": {
+              "receipts": 417,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          }
+        ],
+        "sample_count": 23,
+        "steady_samples": 11,
+        "peak_redis_bytes": 4467600,
+        "peak_queue": 53,
+        "peak_cupy_pool_bytes": null,
+        "phases": {
+          "status": "PASS",
+          "intervals_per_phase": 5,
+          "first": {
+            "start_s": 10.089,
+            "end_s": 68.188,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 2885976,
+            "redis_core_pct": 1.352,
+            "aof_bytes": 958368,
+            "vram_reserved_bytes": null,
+            "p99_ms": 37.414,
+            "client": {
+              "rss_kib": 84816,
+              "fds": 17,
+              "threads": 1
+            },
+            "agent": {
+              "rss_kib": 84568,
+              "fds": 21,
+              "threads": 3
+            },
+            "worker": {
+              "rss_kib": 85392,
+              "fds": 10,
+              "threads": 1
+            },
+            "redis": {
+              "rss_kib": 16128,
+              "fds": 17,
+              "threads": 6
+            }
+          },
+          "last": {
+            "start_s": 78.232,
+            "end_s": 118.424,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 4010408,
+            "redis_core_pct": 1.417,
+            "aof_bytes": 3501776,
+            "vram_reserved_bytes": null,
+            "p99_ms": 37.23,
+            "client": {
+              "rss_kib": 85164,
+              "fds": 17,
+              "threads": 2
+            },
+            "agent": {
+              "rss_kib": 84788,
+              "fds": 19,
+              "threads": 3
+            },
+            "worker": {
+              "rss_kib": 85640,
+              "fds": 10,
+              "threads": 1
+            },
+            "redis": {
+              "rss_kib": 17280,
+              "fds": 17,
+              "threads": 6
+            }
+          }
+        }
+      },
+      {
+        "device": "CUDA",
+        "appendfsync": "everysec",
+        "status": "PASS",
+        "active_s": 120,
+        "load": 480,
+        "acknowledged": 504,
+        "terminal": 504,
+        "cancelled": 1,
+        "executions": 505,
+        "repeated_executions": 3,
+        "extra_effects": 1,
+        "extra_keyed_effects": 0,
+        "effect_errors": 0,
+        "restore": {
+          "receipts": 504,
+          "lost": 0,
+          "changed": 0,
+          "rpo_s": 0
+        },
+        "ms": {
+          "ack": {
+            "p50": 1.976,
+            "p95": 3.482,
+            "p99": 5.071
+          },
+          "end_to_end": {
+            "p50": 28.727,
+            "p95": 10982.508,
+            "p99": 15643.513
+          }
+        },
+        "events": [
+          {
+            "kind": "worker_unkeyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 2,
+            "first_s": 2.528,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 53,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "worker_keyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 2.7348,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 119,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "agent",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 16.7175,
+            "stable_s": 21,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 189,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "redis",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 0.903,
+            "stable_s": 6,
+            "redis_ready_s": 0.0691,
+            "audit": {
+              "receipts": 337,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "upgrade",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 6.1705,
+            "stable_s": 12,
+            "audit": {
+              "receipts": 417,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          }
+        ],
+        "sample_count": 23,
+        "steady_samples": 10,
+        "peak_redis_bytes": 4475536,
+        "peak_queue": 62,
+        "peak_cupy_pool_bytes": 1048576,
+        "phases": {
+          "status": "PASS",
+          "intervals_per_phase": 5,
+          "first": {
+            "start_s": 10.078,
+            "end_s": 70.349,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 2822128,
+            "redis_core_pct": 1.187,
+            "aof_bytes": 950395,
+            "vram_reserved_bytes": 1048576,
+            "p99_ms": 34.204,
+            "client": {
+              "rss_kib": 84928,
+              "fds": 17,
+              "threads": 1
+            },
+            "agent": {
+              "rss_kib": 110180,
+              "fds": 28,
+              "threads": 4
+            },
+            "worker": {
+              "rss_kib": 238092,
+              "fds": 26,
+              "threads": 4
+            },
+            "redis": {
+              "rss_kib": 15744,
+              "fds": 17,
+              "threads": 6
+            }
+          },
+          "last": {
+            "start_s": 75.37,
+            "end_s": 115.565,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 3977960,
+            "redis_core_pct": 1.255,
+            "aof_bytes": 3610288,
+            "vram_reserved_bytes": 1048576,
+            "p99_ms": 33.272,
+            "client": {
+              "rss_kib": 84928,
+              "fds": 17,
+              "threads": 2
+            },
+            "agent": {
+              "rss_kib": 110392,
+              "fds": 26,
+              "threads": 4
+            },
+            "worker": {
+              "rss_kib": 238164,
+              "fds": 26,
+              "threads": 4
+            },
+            "redis": {
+              "rss_kib": 17280,
+              "fds": 17,
+              "threads": 6
+            }
+          }
+        }
+      },
+      {
+        "device": "CUDA",
+        "appendfsync": "always",
+        "status": "PASS",
+        "active_s": 120,
+        "load": 480,
+        "acknowledged": 504,
+        "terminal": 504,
+        "cancelled": 1,
+        "executions": 505,
+        "repeated_executions": 3,
+        "extra_effects": 1,
+        "extra_keyed_effects": 0,
+        "effect_errors": 0,
+        "restore": {
+          "receipts": 504,
+          "lost": 0,
+          "changed": 0,
+          "rpo_s": 0
+        },
+        "ms": {
+          "ack": {
+            "p50": 3.706,
+            "p95": 5.299,
+            "p99": 6.779
+          },
+          "end_to_end": {
+            "p50": 32.759,
+            "p95": 11234.64,
+            "p99": 15843.153
+          }
+        },
+        "events": [
+          {
+            "kind": "worker_unkeyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 2,
+            "first_s": 2.7624,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 53,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "worker_keyed",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 2.7129,
+            "stable_s": 6,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 119,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "agent",
+            "status": "PASS",
+            "executions": 2,
+            "effects": 1,
+            "first_s": 16.9115,
+            "stable_s": 24,
+            "stale_rejected": true,
+            "audit": {
+              "receipts": 189,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "redis",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 0.9169,
+            "stable_s": 6,
+            "redis_ready_s": 0.0687,
+            "audit": {
+              "receipts": 337,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          },
+          {
+            "kind": "upgrade",
+            "status": "PASS",
+            "executions": 1,
+            "effects": 1,
+            "first_s": 5.486,
+            "stable_s": 9,
+            "audit": {
+              "receipts": 417,
+              "lost": 0,
+              "changed": 0,
+              "rpo_s": 0
+            }
+          }
+        ],
+        "sample_count": 23,
+        "steady_samples": 10,
+        "peak_redis_bytes": 4354024,
+        "peak_queue": 62,
+        "peak_cupy_pool_bytes": 1048576,
+        "phases": {
+          "status": "PASS",
+          "intervals_per_phase": 5,
+          "first": {
+            "start_s": 10.08,
+            "end_s": 70.378,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 2866616,
+            "redis_core_pct": 1.589,
+            "aof_bytes": 953335,
+            "vram_reserved_bytes": 1048576,
+            "p99_ms": 36.661,
+            "client": {
+              "rss_kib": 85152,
+              "fds": 17,
+              "threads": 1
+            },
+            "agent": {
+              "rss_kib": 110060,
+              "fds": 29,
+              "threads": 4
+            },
+            "worker": {
+              "rss_kib": 238268,
+              "fds": 26,
+              "threads": 4
+            },
+            "redis": {
+              "rss_kib": 15936,
+              "fds": 18,
+              "threads": 6
+            }
+          },
+          "last": {
+            "start_s": 75.4,
+            "end_s": 115.583,
+            "pending": 0,
+            "processing": 0,
+            "redis_bytes": 3983592,
+            "redis_core_pct": 1.387,
+            "aof_bytes": 3663095,
+            "vram_reserved_bytes": 1048576,
+            "p99_ms": 37.455,
+            "client": {
+              "rss_kib": 85152,
+              "fds": 17,
+              "threads": 2
+            },
+            "agent": {
+              "rss_kib": 110216,
+              "fds": 26,
+              "threads": 4
+            },
+            "worker": {
+              "rss_kib": 238544,
+              "fds": 26,
+              "threads": 4
+            },
+            "redis": {
+              "rss_kib": 17472,
+              "fds": 17,
+              "threads": 6
+            }
+          }
+        }
+      }
+    ]
+  },
+  "not_run": [
+    "Eight-hour endurance run",
+    "Host failure or power cut",
+    "Disk loss",
+    "Failover",
+    "Cross-version upgrade",
+    "Physical VRAM exhaustion"
+  ]
+}

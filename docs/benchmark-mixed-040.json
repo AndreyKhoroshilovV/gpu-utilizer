@@ -1,0 +1,999 @@
+{
+  "date": "2026-12-30",
+  "device": "GeForce RTX 3070 8 GiB",
+  "os": "Windows x64",
+  "cpu": "AMD Ryzen 9 3900",
+  "python": "3.11.14",
+  "torch": "2.16.0+cu132",
+  "celery": "5.6.0",
+  "redis": "8.12.2",
+  "precision": "FP16",
+  "driver": "610.88",
+  "torch_compile": false,
+  "cuda_graphs": false,
+  "cpu_threads_per_library": 1,
+  "target_on_time_fraction": 0.95,
+  "overnight_checkout": {
+    "uncommitted_changes": true,
+    "product_hash": "f1481d59be443b66b8ca69f56c9d8bf8f6f27b923423ae69aaa1be398d5a6a68"
+  },
+  "released_wheel": {
+    "file": "gpu_utilizer-0.4.0-py3-none-any.whl",
+    "sha256": "dc06479e3496297fc6c37eced2edee551b8134d4e02684b6049ed8630fe804b3",
+    "url": "https://pypi.org/project/gpu-utilizer/0.4.0/"
+  },
+  "order": {
+    "models": [
+      "whisper-asr",
+      "birefnet-lite",
+      "realesrgan",
+      "sd-pipe"
+    ],
+    "target_mix": [
+      0.4,
+      0.3,
+      0.2,
+      0.1
+    ],
+    "deadline_ms": [
+      414.1719,
+      374.8158,
+      230.9118,
+      532.7499
+    ],
+    "batch_limits": [
+      8,
+      4,
+      4,
+      4
+    ],
+    "microbatch_limits": [
+      4,
+      2,
+      2,
+      2
+    ],
+    "wait_ms": 2,
+    "seeds": [
+      731027,
+      904219,
+      352061
+    ]
+  },
+  "flows": {
+    "sat": {
+      "window": 16,
+      "seconds": 60
+    },
+    "open": {
+      "nominal_jobs_per_second": 6.699,
+      "seconds": 60
+    }
+  },
+  "modes": {
+    "E": "GPU Utilizer, 1 worker, CPU 4, prefetch 2",
+    "F": "GPU Utilizer, 1 to 2 workers, joint tuning",
+    "G": "GPU Utilizer, 2 workers, CPU 4 per worker, prefetch 1",
+    "PTMQ": "manual PyTorch, one lane",
+    "CeleryMQ": "manual Celery solo, Redis broker and result backend"
+  },
+  "trace_sha256": {
+    "sat": {
+      "731027": "2967e75b60b1cb18f2d8200b0b309e11731d310b215fcba2ef33e124259c3de1",
+      "904219": "b54bcb2837f18769045b7a138d5d2ceac8ec566b573c75e6bcbf82553690489c",
+      "352061": "3554f895b0fb52d682cc9d633e55ccc6e1cbc56f6d90dca2747bb00000095d0b"
+    },
+    "open": {
+      "731027": "9ffe407eaca994b24dda1c340cfeee53f275d15a2c8166791b61888caf7ad7c8",
+      "904219": "b890507f0ca1baf017df1771f723558121e4dbffed83b6af684f7f22b3a26026",
+      "352061": "d3124027a642aa4ef1ad23bd214e4917a9f91ad69e7c89dbd07ef195d16df1c4"
+    }
+  },
+  "records": "Rows follow order.seeds. Throughput uses correct_by_60s / 60 in sat. In open the on-time fraction is correct_within_deadline / jobs_including_drain. Summaries are medians over seeds.",
+  "columns": [
+    "jobs_including_drain",
+    "correct_by_60s",
+    "correct_within_deadline",
+    "p95_ms",
+    "mean_host_cpu_pct"
+  ],
+  "failed_or_lost": 0,
+  "pypi_F_saturated_events": [
+    {
+      "seed": 731027,
+      "launch_s": 6.501,
+      "ready_s": 7.342,
+      "estimated_warmup_ms": 1897.44,
+      "first_batch_wall_s": 11.5357,
+      "min_free_mib": 361.49,
+      "rollback": "memory",
+      "retired_worker": "initial",
+      "retired_s": 34.812
+    },
+    {
+      "seed": 904219,
+      "launch_s": 6.48,
+      "ready_s": 7.226,
+      "estimated_warmup_ms": 413.68,
+      "first_batch_wall_s": 11.0034,
+      "min_free_mib": 439.66,
+      "rollback": "memory",
+      "retired_worker": "initial",
+      "retired_s": 26.003
+    },
+    {
+      "seed": 352061,
+      "launch_s": 6.598,
+      "ready_s": 7.39,
+      "estimated_warmup_ms": 920.74,
+      "first_batch_wall_s": 13.9015,
+      "min_free_mib": 288.73,
+      "rollback": "memory",
+      "retired_worker": "initial",
+      "retired_s": 23.711
+    }
+  ],
+  "discarded_pilot": {
+    "windows": 30,
+    "reason": "Overlapped with development tests and unrelated GPU activity. No pilot measurements included."
+  },
+  "excluded_wheel_attempts": [],
+  "results": {
+    "overnight_checkout": {
+      "E": {
+        "sat": [
+          [
+            1065,
+            1049,
+            58,
+            1323.292,
+            17.29
+          ],
+          [
+            1064,
+            1048,
+            59,
+            1340.1556,
+            16.76
+          ],
+          [
+            1071,
+            1055,
+            50,
+            1319.5023,
+            16.31
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            371,
+            326.4556,
+            13.73
+          ],
+          [
+            399,
+            398,
+            370,
+            309.9733,
+            14.02
+          ],
+          [
+            437,
+            437,
+            412,
+            338.7809,
+            14.06
+          ]
+        ]
+      },
+      "F": {
+        "sat": [
+          [
+            1083,
+            1067,
+            59,
+            1327.2571,
+            16.84
+          ],
+          [
+            1083,
+            1067,
+            49,
+            1351.0604,
+            17.26
+          ],
+          [
+            1079,
+            1063,
+            54,
+            1318.1032,
+            17.03
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            368,
+            327.828,
+            14.0
+          ],
+          [
+            399,
+            397,
+            370,
+            327.4929,
+            13.95
+          ],
+          [
+            437,
+            437,
+            409,
+            361.8446,
+            14.01
+          ]
+        ]
+      },
+      "G": {
+        "sat": [
+          [
+            1106,
+            1090,
+            62,
+            1317.0821,
+            21.75
+          ],
+          [
+            1012,
+            996,
+            61,
+            1495.7576,
+            22.1
+          ],
+          [
+            1108,
+            1092,
+            91,
+            1463.9218,
+            21.49
+          ]
+        ],
+        "open": [
+          [
+            391,
+            390,
+            382,
+            278.5923,
+            14.46
+          ],
+          [
+            399,
+            398,
+            393,
+            257.6242,
+            14.99
+          ],
+          [
+            437,
+            437,
+            430,
+            272.6308,
+            15.26
+          ]
+        ]
+      },
+      "PTMQ": {
+        "sat": [
+          [
+            1028,
+            1012,
+            43,
+            1233.9128,
+            15.6
+          ],
+          [
+            1032,
+            1016,
+            34,
+            1237.3973,
+            15.5
+          ],
+          [
+            1032,
+            1016,
+            29,
+            1245.8508,
+            15.92
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            370,
+            309.6013,
+            13.52
+          ],
+          [
+            399,
+            398,
+            381,
+            288.026,
+            13.86
+          ],
+          [
+            437,
+            437,
+            420,
+            317.1176,
+            13.59
+          ]
+        ]
+      },
+      "CeleryMQ": {
+        "sat": [
+          [
+            996,
+            980,
+            35,
+            1280.4966,
+            16.47
+          ],
+          [
+            993,
+            977,
+            32,
+            1278.6719,
+            16.7
+          ],
+          [
+            992,
+            976,
+            24,
+            1294.1794,
+            16.63
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            368,
+            353.9667,
+            14.25
+          ],
+          [
+            399,
+            398,
+            374,
+            312.3372,
+            14.33
+          ],
+          [
+            437,
+            437,
+            409,
+            361.239,
+            14.5
+          ]
+        ]
+      }
+    },
+    "pypi_0.4.0": {
+      "E": {
+        "sat": [
+          [
+            941,
+            925,
+            36,
+            1502.9855,
+            26.23
+          ],
+          [
+            1033,
+            1017,
+            61,
+            1361.9748,
+            20.31
+          ],
+          [
+            962,
+            946,
+            29,
+            1433.0335,
+            21.58
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            358,
+            387.4209,
+            18.46
+          ],
+          [
+            399,
+            397,
+            348,
+            410.381,
+            17.86
+          ],
+          [
+            437,
+            437,
+            407,
+            377.4271,
+            19.26
+          ]
+        ]
+      },
+      "F": {
+        "sat": [
+          [
+            750,
+            734,
+            21,
+            2695.2007,
+            29.64
+          ],
+          [
+            967,
+            951,
+            48,
+            1620.5474,
+            22.04
+          ],
+          [
+            652,
+            636,
+            19,
+            4354.749,
+            24.55
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            360,
+            367.1807,
+            17.21
+          ],
+          [
+            399,
+            397,
+            350,
+            401.843,
+            19.73
+          ],
+          [
+            437,
+            437,
+            405,
+            362.8066,
+            19.43
+          ]
+        ]
+      },
+      "G": {
+        "sat": [
+          [
+            979,
+            963,
+            65,
+            1723.1648,
+            25.91
+          ],
+          [
+            808,
+            792,
+            135,
+            2639.7616,
+            25.27
+          ],
+          [
+            877,
+            861,
+            74,
+            2039.9281,
+            30.65
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            371,
+            329.0342,
+            18.76
+          ],
+          [
+            399,
+            397,
+            374,
+            314.4883,
+            18.61
+          ],
+          [
+            437,
+            437,
+            423,
+            335.8526,
+            20.49
+          ]
+        ]
+      },
+      "PTMQ": {
+        "sat": [
+          [
+            929,
+            913,
+            33,
+            1377.662,
+            20.09
+          ],
+          [
+            912,
+            896,
+            27,
+            1443.803,
+            26.34
+          ],
+          [
+            936,
+            920,
+            18,
+            1425.3265,
+            23.76
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            362,
+            384.129,
+            17.47
+          ],
+          [
+            399,
+            397,
+            359,
+            375.9284,
+            17.5
+          ],
+          [
+            437,
+            437,
+            394,
+            393.3339,
+            17.59
+          ]
+        ]
+      },
+      "CeleryMQ": {
+        "sat": [
+          [
+            865,
+            849,
+            30,
+            1492.1314,
+            23.38
+          ],
+          [
+            962,
+            946,
+            30,
+            1321.9097,
+            21.41
+          ],
+          [
+            864,
+            848,
+            16,
+            1522.0384,
+            25.86
+          ]
+        ],
+        "open": [
+          [
+            391,
+            389,
+            344,
+            456.7271,
+            18.98
+          ],
+          [
+            399,
+            397,
+            349,
+            411.4473,
+            18.89
+          ],
+          [
+            437,
+            437,
+            367,
+            462.2893,
+            20.1
+          ]
+        ]
+      }
+    }
+  },
+  "median_host_cpu_pct_across_windows": {
+    "overnight_checkout": {
+      "sat": 16.8,
+      "open": 14.0
+    },
+    "pypi_0.4.0": {
+      "sat": 24.6,
+      "open": 18.8
+    }
+  },
+  "sustained_control": {
+    "duration_s": 120,
+    "in_flight": 16,
+    "hardware": "same RTX 3070 and four FP16 models",
+    "controls": {
+      "release": "PyPI 0.4.0, fresh Redis, autoscaling",
+      "single": "local development build, adaptive CPU, max one worker",
+      "fresh": "same local build, autoscaling, no prior trial",
+      "resume": "same local build, fresh Redis, previous negative trial only",
+      "guard": "b3b6952, same negative evidence age simulated in the isolated copy"
+    },
+    "wheels": {
+      "release": "dc06479e3496297fc6c37eced2edee551b8134d4e02684b6049ed8630fe804b3",
+      "baseline": "7e223edd09eba7a451c80b604ce338a9ce998fa91e12e268594515917e2c21c2",
+      "branch": "c73a1a1e3809cec7c38615c16feafdbefd7805d388eac11638483c346a086348"
+    },
+    "traces_sha256": {
+      "352061": "30eaf7e747c50db26bb33bf2246a814176d7ffc7a633bdf6a4a2e66bf727b4bf",
+      "731027": "69f87484d7bf07da393931f17643d2492a88d92c1b0d61afe0dff1697a69ff73",
+      "904219": "334c1b889bba8cdc6cd88ee85098c93f72d10d1dbc9a4653b7e8c20e78ded3d5"
+    },
+    "windows": [
+      {
+        "scenario": "release",
+        "seed": 352061,
+        "wheel": "release",
+        "planned": 1543,
+        "correct": 1543,
+        "window_correct": 1527,
+        "jobs_s": 12.725,
+        "p95_ms": 2932.0,
+        "drain_s": 0.935,
+        "events": [
+          {
+            "at_s": 6.463,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 7.217,
+            "event": "ready",
+            "worker": "worker_0_1"
+          },
+          {
+            "at_s": 34.006,
+            "event": "removed",
+            "worker": "worker_0_0"
+          },
+          {
+            "at_s": 83.322,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 84.102,
+            "event": "ready",
+            "worker": "worker_0_2"
+          },
+          {
+            "at_s": 108.754,
+            "event": "removed",
+            "worker": "worker_0_1"
+          }
+        ]
+      },
+      {
+        "scenario": "release",
+        "seed": 731027,
+        "wheel": "release",
+        "planned": 1301,
+        "correct": 1301,
+        "window_correct": 1285,
+        "jobs_s": 10.7083,
+        "p95_ms": 3576.7,
+        "drain_s": 3.324,
+        "events": [
+          {
+            "at_s": 6.574,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 7.329,
+            "event": "ready",
+            "worker": "worker_0_1"
+          },
+          {
+            "at_s": 24.6,
+            "event": "removed",
+            "worker": "worker_0_0"
+          },
+          {
+            "at_s": 84.753,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 85.594,
+            "event": "ready",
+            "worker": "worker_0_2"
+          }
+        ]
+      },
+      {
+        "scenario": "release",
+        "seed": 904219,
+        "wheel": "release",
+        "planned": 1756,
+        "correct": 1756,
+        "window_correct": 1740,
+        "jobs_s": 14.5,
+        "p95_ms": 2242.1,
+        "drain_s": 1.204,
+        "events": [
+          {
+            "at_s": 6.015,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 6.815,
+            "event": "ready",
+            "worker": "worker_0_1"
+          },
+          {
+            "at_s": 38.627,
+            "event": "removed",
+            "worker": "worker_0_1"
+          },
+          {
+            "at_s": 92.607,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 93.433,
+            "event": "ready",
+            "worker": "worker_0_2"
+          },
+          {
+            "at_s": 118.075,
+            "event": "removed",
+            "worker": "worker_0_2"
+          }
+        ]
+      },
+      {
+        "scenario": "single",
+        "seed": 352061,
+        "wheel": "baseline",
+        "planned": 1896,
+        "correct": 1896,
+        "window_correct": 1880,
+        "jobs_s": 15.6667,
+        "p95_ms": 1474.1,
+        "drain_s": 1.243,
+        "events": []
+      },
+      {
+        "scenario": "single",
+        "seed": 731027,
+        "wheel": "baseline",
+        "planned": 1891,
+        "correct": 1891,
+        "window_correct": 1875,
+        "jobs_s": 15.625,
+        "p95_ms": 1519.3,
+        "drain_s": 0.921,
+        "events": []
+      },
+      {
+        "scenario": "single",
+        "seed": 904219,
+        "wheel": "baseline",
+        "planned": 1927,
+        "correct": 1927,
+        "window_correct": 1911,
+        "jobs_s": 15.925,
+        "p95_ms": 1503.7,
+        "drain_s": 1.045,
+        "events": []
+      },
+      {
+        "scenario": "fresh",
+        "seed": 352061,
+        "wheel": "baseline",
+        "planned": 1713,
+        "correct": 1713,
+        "window_correct": 1697,
+        "jobs_s": 14.1417,
+        "p95_ms": 1798.6,
+        "drain_s": 0.961,
+        "events": [
+          {
+            "at_s": 27.846,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 28.614,
+            "event": "ready",
+            "worker": "worker_0_1"
+          },
+          {
+            "at_s": 67.528,
+            "event": "removed",
+            "worker": "worker_0_1"
+          }
+        ]
+      },
+      {
+        "scenario": "fresh",
+        "seed": 731027,
+        "wheel": "baseline",
+        "planned": 1787,
+        "correct": 1787,
+        "window_correct": 1771,
+        "jobs_s": 14.7583,
+        "p95_ms": 1533.3,
+        "drain_s": 0.848,
+        "events": [
+          {
+            "at_s": 34.199,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 34.964,
+            "event": "ready",
+            "worker": "worker_0_1"
+          },
+          {
+            "at_s": 53.676,
+            "event": "removed",
+            "worker": "worker_0_1"
+          }
+        ]
+      },
+      {
+        "scenario": "fresh",
+        "seed": 904219,
+        "wheel": "baseline",
+        "planned": 1894,
+        "correct": 1894,
+        "window_correct": 1878,
+        "jobs_s": 15.65,
+        "p95_ms": 1547.1,
+        "drain_s": 1.164,
+        "events": [
+          {
+            "at_s": 25.436,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 26.24,
+            "event": "ready",
+            "worker": "worker_0_1"
+          },
+          {
+            "at_s": 55.127,
+            "event": "removed",
+            "worker": "worker_0_1"
+          }
+        ]
+      },
+      {
+        "scenario": "resume",
+        "seed": 352061,
+        "wheel": "baseline",
+        "planned": 1897,
+        "correct": 1897,
+        "window_correct": 1881,
+        "jobs_s": 15.675,
+        "p95_ms": 1483.4,
+        "drain_s": 1.058,
+        "events": []
+      },
+      {
+        "scenario": "resume",
+        "seed": 731027,
+        "wheel": "baseline",
+        "planned": 1810,
+        "correct": 1810,
+        "window_correct": 1794,
+        "jobs_s": 14.95,
+        "p95_ms": 1602.3,
+        "drain_s": 1.148,
+        "events": [
+          {
+            "at_s": 120.734,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 121.51,
+            "event": "ready",
+            "worker": "worker_0_1"
+          }
+        ]
+      },
+      {
+        "scenario": "resume",
+        "seed": 904219,
+        "wheel": "baseline",
+        "planned": 1856,
+        "correct": 1856,
+        "window_correct": 1840,
+        "jobs_s": 15.3333,
+        "p95_ms": 1554.9,
+        "drain_s": 1.264,
+        "events": [
+          {
+            "at_s": 120.742,
+            "event": "launch",
+            "worker": null
+          },
+          {
+            "at_s": 121.576,
+            "event": "ready",
+            "worker": "worker_0_1"
+          }
+        ]
+      },
+      {
+        "scenario": "guard",
+        "seed": 352061,
+        "wheel": "branch",
+        "planned": 1872,
+        "correct": 1872,
+        "window_correct": 1856,
+        "jobs_s": 15.4667,
+        "p95_ms": 1505.1,
+        "drain_s": 1.045,
+        "events": []
+      },
+      {
+        "scenario": "guard",
+        "seed": 731027,
+        "wheel": "branch",
+        "planned": 1655,
+        "correct": 1655,
+        "window_correct": 1639,
+        "jobs_s": 13.6583,
+        "p95_ms": 1785.8,
+        "drain_s": 1.563,
+        "events": []
+      },
+      {
+        "scenario": "guard",
+        "seed": 904219,
+        "wheel": "branch",
+        "planned": 1822,
+        "correct": 1822,
+        "window_correct": 1806,
+        "jobs_s": 15.05,
+        "p95_ms": 1606.9,
+        "drain_s": 1.233,
+        "events": []
+      }
+    ]
+  }
+}

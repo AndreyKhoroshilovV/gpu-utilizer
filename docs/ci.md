@@ -6,7 +6,7 @@
 
 | Job | Checks |
 |---|---|
-| quality | Ruff checks code, imports and formatting on Python 3.11. ty checks types and treats warnings as failures. See the [local commands](../README.md#development). |
+| quality | Ruff checks code, imports and formatting on Python 3.11. ty checks types and treats warnings as failures. See the [local commands](../README.md#development). The Linux runner installs Redis and runs [AOF replay and stale attempt rejection](recovery.md) in a dedicated step. A missing test, missing observation, failure or skip fails this step. |
 | test | Ubuntu installs dependencies from `uv.lock` on Python 3.11, 3.12, 3.13 and 3.14. Tests without the `gpu` marker use a local Redis 8 service. This includes HTTP and gRPC tests. Python 3.11 also requires at least 98% line coverage. |
 | wheel | Build a wheel from the source distribution. Verify version, tag, license, both CLI entry points and dashboard files in a clean environment. Run the local queue example, dependency report and local diagnostics without a server. The [installed package test](../scripts/release_smoke.py) creates a project, checks rejection without a key, issues a temporary key, runs gRPC and HTTP jobs against Redis 7 and checks rejection after revocation. The `distributions` artifact contains the source archive, wheel and `SHA256SUMS`. |
 | image | Build `api`, `cuda12`, `pytorch` and `dev`. Check the CLI and write access to the artifact directory in each image. For `api` and `dev` also check HTTP, gRPC and rejection of unauthenticated submissions. |

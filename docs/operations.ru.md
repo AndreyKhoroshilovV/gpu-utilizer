@@ -2,7 +2,7 @@
 
 [English](operations.md)
 
-[Быстрый старт](../README.ru.md) · [Панель](dashboard.ru.md) · [CI и две карты](ci.ru.md) · [Замеры](benchmark.ru.md)
+[Быстрый старт](../README.ru.md) · [Панель](dashboard.ru.md) · [CI и две карты](ci.ru.md) · [Замеры](benchmark.ru.md) · [Резервирование, восстановление и откат](recovery.ru.md)
 
 ## Адаптивный планировщик
 

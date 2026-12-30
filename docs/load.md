@@ -1,10 +1,10 @@
 # Load testing
 
-[Русский](load.ru.md)
+[Русский](load.ru.md) · [Queue overhead and multi-agent tests](queue-measurements.md) · [Recovery](recovery.md)
 
 `python -m scripts.load_benchmark` starts a private Redis instance, the scheduler and a process pool on one GPU. It measures the path from batch submission through QueueManager to reading results from Redis. For client measurements over HTTP and gRPC, use the [separate SDK benchmark](benchmark.md). For BiRefNet, Real-ESRGAN, full Whisper transcription and Stable Diffusion, see [external model setup](external-models.md).
 
-[Comparing queues](#comparing-queues) · [Parallel input preparation](#parallel-input-preparation) · [Triton and Ray Serve](#triton-and-ray-serve) · [More weights than VRAM](#more-weights-than-vram)
+[Four models and manual batching](#four-models-with-manual-batching) · [Comparing queues](#comparing-queues) · [Parallel input preparation](#parallel-input-preparation) · [Triton and Ray Serve](#triton-and-ray-serve) · [More weights than VRAM](#more-weights-than-vram)
 
 ## Setup
 
@@ -167,6 +167,64 @@ Next the benchmark pauses dispatch, enqueues another job, writes an RDB snapshot
 - `redis` shows queue scan counts and offsets, plus Redis statistics for `LREM` and `LRANGE`. `usec` reports cumulative server time for each command.
 
 ## Verified results
+
+### Four models with manual batching
+
+**Two traffic patterns per configuration.** We ran the same five modes on three seeds, first on the overnight development checkout, then with the [0.4.0 wheel from PyPI](https://pypi.org/project/gpu-utilizer/0.4.0/). The original checkout contained uncommitted changes. Each series has 30 one-minute measurement windows. The replay used the published Python files unchanged, without native extensions or newer scheduler changes. Both series ran on Windows with one GeForce RTX 3070 (8 GiB), a Ryzen 9 3900 (12 cores, 24 threads), 64 GiB of RAM, driver 610.88, Python 3.11.14, PyTorch 2.16.0+cu132, Redis 8.12.2 and Celery 5.6.0.
+
+- **Saturation** keeps 16 requests outstanding. A completion releases a slot. Throughput counts correct results received during the 60-second window, divided by 60. Faster systems process longer prefixes of the same input sequence. We waited for outstanding jobs to finish and checked their results separately.
+- **Open arrivals** replay the same 1,227 requests per mode across the three seeds, at a nominal 6.699 requests/s. The generator submits independently of completions. Latency runs from the planned arrival through receipt, including client buffering and the final drain. We compute nearest-rank p95 and the fraction within each request’s deadline over all scheduled jobs. The target was 95% on time. The evaluator applied deadlines after the run. The scheduler did not receive these deadlines.
+
+Each cell gives the median of three runs and the full range in brackets. Throughput and latency come from separate traffic patterns. The [per-seed counts, timings and digests](benchmark-mixed-040.json) include the wheel SHA-256 and the hashes of all six input traces.
+
+| Series | Mode | Saturation, jobs/s | On time, % | p95, ms |
+| --- | --- | ---: | ---: | ---: |
+| Overnight | E | 17.48 [17.47–17.58] | 94.28 [92.73–94.88] | 326.5 [310.0–338.8] |
+| Overnight | F | 17.78 [17.72–17.78] | 93.59 [92.73–94.12] | 327.8 [327.5–361.8] |
+| Overnight | G | 18.17 [16.60–18.20] | 98.40 [97.70–98.50] | 272.6 [257.6–278.6] |
+| Overnight | PTMQ | 16.93 [16.87–16.93] | 95.49 [94.63–96.11] | 309.6 [288.0–317.1] |
+| Overnight | CeleryMQ | 16.28 [16.27–16.33] | 93.73 [93.59–94.12] | 354.0 [312.3–361.2] |
+| Replay | E | 15.77 [15.42–16.95] | 91.56 [87.22–93.14] | 387.4 [377.4–410.4] |
+| Replay | F | 12.23 [10.60–15.85] | 92.07 [87.72–92.68] | 367.2 [362.8–401.8] |
+| Replay | G | 14.35 [13.20–16.05] | 94.88 [93.73–96.80] | 329.0 [314.5–335.9] |
+| Replay | PTMQ | 15.22 [14.93–15.33] | 90.16 [89.97–92.58] | 384.1 [375.9–393.3] |
+| Replay | CeleryMQ | 14.15 [14.13–15.77] | 87.47 [83.98–87.98] | 456.7 [411.4–462.3] |
+
+**What changed in the replay?** At saturation, F added a worker 6.48–6.60 s into all three windows. The process reported ready 0.75–0.84 s after launch. Its first batch, including model loading and computation, took 11.00–13.90 s. The memory guard rolled back the expansion in every run and retired the original warm worker. Median host CPU use during saturation rose from 16.8% overnight to 24.6% in the replay. The manual baselines slowed down too. These observations cannot isolate a single cause.
+
+We discarded a pilot series that overlapped other tests and video playback. All 30 fresh replay windows passed validation, including all 19,572 scheduled jobs through the final drain.
+
+**Inputs and batching.** Each initial worker warmed all four models before timing. A worker added under load started cold. All models used eager FP16 inference, one library thread, no CUDA Graphs and no `torch.compile`. We used just two input variants per model. The [model notes](external-models.md) describe the weights and small test inputs. The deadlines are three times fixed per-model reference latencies for standard-priority requests.
+
+| Model | Input or output | Target share | Queue batch cap | Forward pass cap | Deadline |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Whisper Tiny | Speech at 16 kHz, token generation | 40% | 8 | 4 | 414.2 ms |
+| BiRefNet Lite | 1024 × 1024 mask | 30% | 4 | 2 | 374.8 ms |
+| Real-ESRGAN x4plus | 192 × 128 → 768 × 512 | 20% | 4 | 2 | 230.9 ms |
+| Stable Diffusion Tiny | Four steps, 64 × 64 output | 10% | 4 | 2 | 532.7 ms |
+
+**Execution paths.** Each mode has a 2 ms batch fill setting. The adaptive scheduler can shorten this wait. For the manual paths that timer starts when the execution slot becomes available. The [model code](../scripts/night_models.py) checks transcript and token hashes, image shapes and numerical error against reference outputs. The [queue runner](../scripts/night_runner.py) and [manual controls](../scripts/night_alternatives.py) include input preparation and result delivery.
+
+- **E** uses one fixed worker, four preparation threads and prefetch depth two.
+- **F** starts with one worker and may add a second. Adaptive scheduling, CPU tuning, predictive warmup and forecasting are enabled. The CPU budget is 12 threads, the VRAM reserve is 768 MiB and the model cache limit is 1,536 MiB per worker.
+- **G** starts with two fixed workers, four preparation threads per worker and prefetch depth one.
+- **PTMQ** buffers inputs in a FIFO per model and runs one PyTorch batch at a time in a separate thread. **CeleryMQ** sends those manual batches to a single Celery `solo` worker with Redis as both broker and result backend. Both controls use one preparation thread and no prefetch. Their batch limits match the forward pass caps.
+
+Process counts and CPU parallelism differ. The measurements compare whole configurations. They cannot isolate the cost of the queue, predict a general speedup or establish the cost per request on other hardware.
+
+### Does the agent repeat a failed expansion?
+
+We ran 15 separate two-minute saturation windows with four models, 16 jobs in flight and three fixed seeds per configuration. All 26,620 results were correct including the drain. These follow-up windows are separate from the 60-second comparison above. The [per-run records](benchmark-mixed-040.json) include wheel and trace digests, p95, time to drain and process events under `sustained_control`.
+
+| Configuration | Median jobs/s | Extra worker launches across three runs |
+|---|---:|---:|
+| 0.4.0 from PyPI, fresh queue | 12.73 | 6 |
+| Development build with warm-worker retention, no history | 14.76 | 3 |
+| Same build, restored failed trial | 15.33 | 2 |
+| [Queue drain guard](https://github.com/AndreyKhoroshilovV/gpu-utilizer/tree/b3b6952cfa4cbe47000179593a4530dd5d07d6b6) and restored trial | 15.05 | 0 |
+| Development build, adaptive CPU, limited to one worker | 15.67 | 0 |
+
+For history replay, each new queue received only the earlier negative expansion evidence. In the last guard check we adjusted timestamps in private copies to reproduce the original ages of 360, 221 and 63 seconds. No production data was involved. Without the guard two extra starts occurred after submission stopped, around 120.7 s, as the queue shrank. The scheduler now checks the remaining work before treating previous sustained demand as a reason to expand. The guard prevented these starts. It did not improve median throughput on this trace. The single-worker control was fastest.
 
 ### Parallel input preparation
 
