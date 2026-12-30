@@ -1,4 +1,4 @@
-"""A private, ephemeral Redis for the optional local gRPC launcher."""
+"""Private, ephemeral Redis for local servers, queue calibration and the GPU demo."""
 
 from __future__ import annotations
 
@@ -106,8 +106,8 @@ async def temporary_redis() -> AsyncGenerator[str, None]:
         binding = "bind 0.0.0.0\nport 6379"
     else:
         raise RuntimeError(
-            "For --server install redis-server or Docker with redis:7-alpine. "
-            "Omit --server to run @gpu without either."
+            "Install redis-server or use local Docker with redis:7-alpine for a private queue. "
+            "Omit --server in gpu-util run to run @gpu without either."
         )
     # Configuration arrives via stdin so the password stays out of argv and logs.
     config = (

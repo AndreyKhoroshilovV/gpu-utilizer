@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPU Utilizer · CUDA demo</title>
+  <link rel="icon" href="/static/demo.svg">
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <link rel="stylesheet" href="/static/css/demo.css">
+  <script defer src="/static/js/ru.js"></script>
+  <script defer src="/static/js/i18n.js"></script>
+  <script defer src="/static/js/demo.js"></script>
+</head>
+<body class="demo">
+  <div class="shell">
+    <div class="ribbon">
+      <strong><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M16 4 29 11 16 18 3 11ZM3 15l13 7 13-7v5l-13 7-13-7z"/></svg>GPU Utilizer</strong>
+      <span class="chip">CUDA</span>
+      <details>
+        <summary>Settings</summary>
+        <label>Language <select id="language"><option lang="en" value="en">English</option><option lang="ru" value="ru">Русский</option></select></label>
+      </details>
+    </div>
+    <div class="intro">
+      <div>
+        <h1>From queue to GPU</h1>
+        <span id="device"></span>
+      </div>
+      <span id="status" role="status">Warming up</span>
+    </div>
+    <div class="totals">
+      <div><span>Completed</span><strong id="jobs">—</strong></div>
+      <div><span>Queue batches</span><strong id="batches">—</strong></div>
+      <div><span>Wave throughput</span><strong id="rate">—</strong></div>
+      <div><span>Wave p95</span><strong id="latency">—</strong></div>
+    </div>
+    <section>
+      <div class="intro">
+        <h2>Jobs per batch</h2>
+        <button id="freeze" type="button" aria-pressed="false">Freeze chart</button>
+      </div>
+      <div class="chart-area">
+        <div class="demo-axis"><span>16</span><span>12</span><span>8</span><span>4</span><span>0</span></div>
+        <svg id="plot" role="img" aria-label="Recent batch sizes" viewBox="0 0 720 160" preserveAspectRatio="none">
+          <path d="M0 0h720M0 40h720M0 80h720M0 120h720M0 160h720"/>
+          <g id="bars"></g>
+        </svg>
+      </div>
+      <div class="caption"><span>Last 24 batches</span><span id="memory"></span></div>
+    </section>
+    <section class="trace">
+      <h2>Latest wave</h2>
+      <div class="steps">
+        <div><h3>Redis jobs</h3><div id="incoming" class="tokens"></div></div>
+        <div><h3>Queue batches</h3><div id="groups" class="tokens"></div></div>
+        <div><h3>CUDA microbatches</h3><div id="passes" class="tokens"></div></div>
+      </div>
+      <div class="outputs"><span>Verified frequencies (Hz)</span><code id="classes"></code></div>
+    </section>
+    <p>Each tile shows a group size. The worker splits a batch into groups of up to four inputs per forward pass.</p>
+    <p>A PyTorch classifier identifies 64 frequencies in noisy signals. Wave throughput excludes pauses between submissions. Stop with Ctrl+C in the terminal.</p>
+  </div>
+</body>
+</html>

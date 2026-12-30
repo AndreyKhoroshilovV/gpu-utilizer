@@ -183,6 +183,7 @@ async def _serve_demo(sock: socket.socket, artifacts: str, browser: bool) -> Non
         min_workers=1,
         auto_scaling=False,
         handler_modules=["gpu_utilizer.demo_tasks"],
+        optimization_file=None,
         artifact_root=artifacts,
         result_ttl=300,
         shutdown_grace=3,
@@ -230,10 +231,28 @@ async def _serve_demo(sock: socket.socket, artifacts: str, browser: bool) -> Non
 @click.command()
 @click.option("--port", type=click.IntRange(1, 65535), default=8000, show_default=True)
 @click.option(
+    "--gpu",
+    is_flag=True,
+    help="Run a synthetic CUDA classifier and a read-only live dashboard in private Redis.",
+)
+@click.option(
+    "--gpu-id",
+    type=click.IntRange(0),
+    default=0,
+    help="Visible CUDA ordinal for --gpu.",
+)
+@click.option(
+    "--waves", type=click.IntRange(1), help="Stop after this many GPU submission waves."
+)
+@click.option(
     "--no-browser", is_flag=True, help="Print the dashboard URL without opening it."
 )
-def demo(port: int, no_browser: bool) -> None:
-    """Run local CPU batches and the dashboard. Requires Redis 7+ (REDIS_URL)."""
+def demo(
+    port: int, no_browser: bool, gpu: bool, gpu_id: int, waves: int | None
+) -> None:
+    """Run CPU batches on REDIS_URL or a self-contained --gpu demo."""
+    if not gpu and (gpu_id or waves is not None):
+        raise click.UsageError("--gpu-id and --waves require --gpu")
     with socket.socket() as sock, TemporaryDirectory(prefix="gpu-demo-") as directory:
         try:
             sock.bind((_HOST, port))
@@ -241,4 +260,14 @@ def demo(port: int, no_browser: bool) -> None:
             raise click.ClickException(
                 f"Cannot bind {_HOST}:{port}. Choose another --port."
             ) from exc
-        asyncio.run(_serve_demo(sock, directory, not no_browser))
+        if gpu:
+            from .gpu_demo import serve_gpu
+
+            try:
+                asyncio.run(serve_gpu(sock, gpu_id, not no_browser, waves))
+            except TimeoutError as exc:
+                raise click.ClickException(
+                    "GPU demo timed out during warmup or inference"
+                ) from exc
+        else:
+            asyncio.run(_serve_demo(sock, directory, not no_browser))

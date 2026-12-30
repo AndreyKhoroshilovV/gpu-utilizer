@@ -1,0 +1,46 @@
+.demo { display: block; min-height: 100vh; padding: 0 20px 36px }
+.demo .shell { max-width: 965px; margin: auto }
+.demo .ribbon, .demo .intro, .demo .caption, .demo .ribbon strong, .demo .tokens,
+.demo .outputs { display: flex; align-items: center; gap: 12px }
+.demo .ribbon { padding: 24px 0; border-bottom: 1px solid var(--line) }
+.demo .ribbon strong { font-size: 1.15rem; gap: 7px }
+.demo .ribbon svg, .demo #status, .demo #bars { color: var(--green) }
+.demo .chip, .demo #status { font-size: .86rem; font-weight: 650; border-radius: 6px; padding: 5px 9px; background: var(--tint) }
+.demo .chip { background: var(--raised); color: var(--muted) }
+.demo #status[data-offline] { background: var(--surface); color: var(--amber) }
+.demo details { margin-left: auto; position: relative; z-index: 1; border: 0; padding: 0 }
+.demo summary { cursor: pointer; color: var(--text) }
+.demo details label { background: var(--surface); padding: 16px; border-radius: 10px; border: 1px solid var(--line); position: absolute; right: 0; top: 32px; box-shadow: 0 8px 26px #0005 }
+.demo details select { margin-top: 6px; width: 145px }
+.demo .intro, .demo .caption { justify-content: space-between }
+.demo .shell > .intro { margin: 26px 0 }
+.demo h1 { font-size: clamp(1.7rem, 4vw, 2.45rem); letter-spacing: -.035em; margin: 0 0 6px }
+.demo h2 { font-size: 1.18rem }
+.demo h3, .demo p, .demo .caption, .demo #device, .demo .totals span, .demo .outputs span { color: var(--muted); font-weight: 450; font-size: .94rem }
+.demo .totals, .demo .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px }
+.demo .totals > div, .demo section { border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); padding: 18px 22px }
+.demo .totals strong { font-size: clamp(1.25rem, 2.2vw, 1.9rem); display: block; margin-top: 6px; letter-spacing: -.025em }
+.demo section { margin: 14px 0 }
+.demo .chart-area { display: flex; margin: 25px 0 18px; gap: 16px; height: clamp(128px, 22vh, 204px) }
+.demo .demo-axis { display: flex; flex-direction: column; justify-content: space-between; text-align: right; line-height: 0; color: var(--muted); font-size: .85rem }
+.demo #plot { flex: 1; min-width: 0; height: 100%; overflow: visible }
+.demo #plot path { stroke: var(--line); fill: none; vector-effect: non-scaling-stroke }
+.demo #bars rect { fill: currentColor; opacity: .63 }
+.demo #bars rect:last-child { opacity: 1 }
+.demo .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 15px 0 20px; gap: 20px }
+.demo .tokens { flex-wrap: wrap; gap: 5px; margin-top: 8px; min-height: 32px }
+.demo .tokens b { min-width: 32px; padding: 6px; text-align: center; border-radius: 7px; color: var(--blue); background: color-mix(in srgb, currentColor 11%, transparent) }
+.demo #groups b { color: var(--green) }
+.demo #passes b { color: var(--violet) }
+.demo .outputs { flex-wrap: wrap; padding-top: 15px; border-top: 1px solid var(--line) }
+.demo code { overflow-wrap: anywhere; color: var(--text); white-space: normal }
+.demo p { margin: 6px 0 0 }
+@media (max-width: 730px) {
+    .demo { padding-inline: 12px }
+    .demo .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+    .demo .steps { grid-template-columns: 1fr; gap: 9px }
+    .demo .totals > div, .demo section { padding: 13px }
+    .demo .intro, .demo .caption { flex-wrap: wrap }
+    .demo .ribbon { gap: 6px }
+    .demo .chip { display: none }
+}

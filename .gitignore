@@ -1,6 +1,7 @@
 .venv/
 .bench-cache/
 .gpu-artifacts/
+.gpu-utilizer.optimized.json
 .pytest_cache/
 .coverage
 .coverage.*

@@ -40,11 +40,15 @@ def recommend(
         else _number(max_vram_mib, "VRAM limit", positive=True)
     )
     if not isinstance(report, dict) or not isinstance(report.get("results"), list):
-        raise ValueError("Expected a scripts.gpu_benchmark report")
+        raise ValueError(
+            "Expected a scripts.gpu_benchmark report or gpu-util optimize --output JSON"
+        )
     groups: dict[tuple[str, bool], list[dict]] = defaultdict(list)
     for row in report["results"]:
         if not isinstance(row, dict) or not isinstance(row.get("mode"), str):
-            raise ValueError("Expected a scripts.gpu_benchmark report with mode names")
+            raise ValueError(
+                "Expected a scripts.gpu_benchmark report with mode names or gpu-util optimize --output JSON"
+            )
         if row["mode"] in {"serial", "fifo2", "poll100"}:
             # Direct worker and fixed-poll baselines bypass the deployed scheduler.
             continue

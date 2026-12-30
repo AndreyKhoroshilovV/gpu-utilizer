@@ -9,7 +9,7 @@ import socket
 import time
 from collections import Counter
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
@@ -44,6 +44,7 @@ from .objectives import Policy, elapsed, remaining
 from .prediction import ResourcePredictor, workload_key
 from .queue_manager import QueueManager
 from .replicas import ReplicaRegistry
+from .scaling_history import HISTORY_TTL, device_signature, fingerprint
 from .switching import ModelSwitching
 from .tuning import DeviceTuner, joint_controls, parallel_limit
 from .vram_pressure import VramPressure
@@ -215,6 +216,7 @@ class GPUScheduler:
         self._restored = 0
         self._profile_keys: dict[int, str] = {}
         self._saved_at_observation = 0
+        self._saved_trials: dict[int, int] = {}
         self._next_save = 0.0
         self._tuning = {gpu: DeviceTuner() for gpu in self.gpu_ids}
         self._resume_counts: dict[int, int] = {}
@@ -345,9 +347,13 @@ class GPUScheduler:
 
     def tuning_snapshot(self, gpu_id: int, free_mb: int) -> dict[str, Any]:
         """Read one device's scaling decision using an existing memory sample."""
-        return self._tuning[gpu_id].snapshot(
-            self._count(gpu_id), self._pool.max_workers, free_mb
-        )
+        tuner = self._tuning[gpu_id]
+        for wid, ids in reversed(self._pool.worker_assignments.items()):
+            if gpu_id in ids and wid in self._pool.workers:
+                times = self._pool.workers[wid].task_process.startup_ms
+                tuner.startup_phases = {k: round(v, 2) for k, v in times.items()}
+                break
+        return tuner.snapshot(self._count(gpu_id), self._pool.max_workers, free_mb)
 
     def snapshot(self) -> dict:
         """Report local scheduling decisions and execution metrics."""
@@ -411,20 +417,38 @@ class GPUScheduler:
             )
         try:
             rows = await asyncio.wait_for(
-                self.queue_manager.db.mget(list(self._profile_keys.values())),
+                self.queue_manager.db.mget(
+                    [
+                        *self._profile_keys.values(),
+                        *(f"{key}:scaling:v1" for key in self._profile_keys.values()),
+                    ]
+                ),
                 timeout=2,
             )
-            for gpu, raw in zip(self._profile_keys, rows, strict=True):
+            size = len(self._profile_keys)
+            for gpu, raw in zip(self._profile_keys, rows[:size], strict=True):
                 if raw:
                     self._restored += self.predictor.restore(gpu, raw)
+            for gpu, raw in zip(self._profile_keys, rows[size:], strict=True):
+                if raw:
+                    history = self._tuning[gpu].history
+                    history.restore(raw)
+                    self._saved_trials[gpu] = history.revision
         except (RedisError, OSError, ValueError, TypeError, KeyError, RuntimeError):
             logger.warning("Cannot restore GPU profiles", exc_info=True)
 
     async def _save_profiles(self) -> None:
         observed = self.predictor.observations
+        revisions = {gpu: tuner.history.revision for gpu, tuner in self._tuning.items()}
         if (
             not self.persist_profiles
-            or observed == self._saved_at_observation
+            or (
+                observed == self._saved_at_observation
+                and not any(
+                    rev != self._saved_trials.get(gpu, 0)
+                    for gpu, rev in revisions.items()
+                )
+            )
             or self.lost_ownership.is_set()
             or not self._profile_keys
         ):
@@ -432,11 +456,19 @@ class GPUScheduler:
         try:
             pipe = self.queue_manager.db.pipeline(transaction=False)
             for gpu, key in self._profile_keys.items():
-                raw = self.predictor.dump(gpu)
-                if raw != "[]":
-                    pipe.set(key, raw, ex=7 * 86400)
+                if observed != self._saved_at_observation:
+                    raw = self.predictor.dump(gpu)
+                    if raw != "[]":
+                        pipe.set(key, raw, ex=7 * 86400)
+                if revisions[gpu] != self._saved_trials.get(gpu, 0):
+                    pipe.set(
+                        f"{key}:scaling:v1",
+                        self._tuning[gpu].history.dump(),
+                        ex=HISTORY_TTL,
+                    )
             await asyncio.wait_for(pipe.execute(), timeout=2)
             self._saved_at_observation = observed
+            self._saved_trials = revisions
         except (RedisError, OSError, ValueError, TypeError, RuntimeError):
             logger.warning("Cannot persist GPU profiles", exc_info=True)
 
@@ -530,7 +562,13 @@ class GPUScheduler:
                     renewed = await asyncio.wait_for(self.cpu.renew(), 3)
                 if renewed:
                     self._lease_deadline = started + self.registry.ttl
-                    if started >= self._next_save:
+                    if started >= self._next_save or (
+                        self.persist_profiles
+                        and any(
+                            tuner.history.revision != self._saved_trials.get(gpu, 0)
+                            for gpu, tuner in self._tuning.items()
+                        )
+                    ):
                         self._next_save = started + 10
                         await self._save_profiles()
                     continue
@@ -999,6 +1037,10 @@ class GPUScheduler:
             return 0.25
         pool = self._pool
         qm = self.queue_manager
+        # A first load can outlast the trial even when no batch has finished.
+        for gpu, tuner in self._tuning.items():
+            if tuner.trial and tuner.check_trial(time.perf_counter()):
+                await self._shrink(gpu)
         if self._flights and time.monotonic() >= self._next_cancel_check:
             self._next_cancel_check = time.monotonic() + 0.2
             await self._check_cancellations()
@@ -1022,8 +1064,13 @@ class GPUScheduler:
         self._pressure.begin()
         if not pending:
             self._pressure.finish(set())
-            for tuner in self._tuning.values():
-                tuner.idle(drained=True)
+            for gpu, tuner in self._tuning.items():
+                # All pending jobs may have been claimed by a newly launched
+                # worker that is still cold. Do not lose its trial deadline.
+                active = tuner.trial and any(
+                    flight.plan.gpu_id == gpu for flight in self._flights.values()
+                )
+                tuner.idle(drained=not active)
             self._waiting_since.clear()
             self._scale(0, [])
             return 0.2 if self._flights else 1.0
@@ -1594,6 +1641,10 @@ class GPUScheduler:
         groups: Counter[tuple] = Counter()
         widths: dict[tuple, int] = {}
         tuner = self._tuning[gpu]
+        parallel_widths: dict[tuple, int] = {}
+        variants: dict[tuple, float] = {}
+        lazy_ms = 0.0
+        count = self._count(gpu)
         joint = self.joint_tuners is not None
         for queued in tasks:
             handler = resolve_handler_name(queued)
@@ -1610,17 +1661,39 @@ class GPUScheduler:
             if key not in widths:
                 limit = batch_limit(worker, gpu, queued, self._batch_limits)
                 cfg = worker.handler_config(queued)
+                model = self._model(queued)
+                if queued.requires_model_cache and not worker.preloads(queued):
+                    # Process imports and first CUDA setup are shared across
+                    # models. Price that floor once and each variant at most once.
+                    lazy_ms = max(lazy_ms, worker.warmup_ms(queued))
+                    variants[model] = max(
+                        variants.get(model, 0.0),
+                        worker.variant_load_ms(queued),
+                        tuner.load_estimate(
+                            model, self.predictor.cold_load_ms(gpu, queued)
+                        ),
+                    )
                 automatic = joint_controls(cfg)
                 joint = joint and automatic
                 if tuner.parallel_workers and automatic:
                     limit = min(limit, parallel_limit(cfg, tuner.parallel_workers))
                 widths[key], _ = self.predictor.batch_policy(gpu, queued, limit, 0)
+                parallel_widths[key] = (
+                    min(widths[key], parallel_limit(cfg, count + 1))
+                    if automatic
+                    else widths[key]
+                )
             groups[key] += 1
         jobs = sum(groups.values())
         batches = sum((n + widths[k] - 1) // widths[k] for k, n in groups.items())
+        parallel_batches = sum(
+            (n + parallel_widths[k] - 1) // parallel_widths[k]
+            for k, n in groups.items()
+        )
         if ready > len(tasks) and tasks:
             jobs = jobs * ready // len(tasks)
             batches = batches * ready // len(tasks)
+            parallel_batches = parallel_batches * ready // len(tasks)
         rate = next(
             (
                 d.get("capacity_rps") or 0
@@ -1629,20 +1702,56 @@ class GPUScheduler:
             ),
             0,
         )
+        profile = ""
+        if joint:
+            info = next(iter(worker.gpu_info), None)
+            runtime = worker.task_process.runtime_config
+            # A short ready page can omit a rare model. Scope by the stable
+            # registrations and compare model shares from the full baseline.
+            configs = {
+                k: cfg
+                for k, cfg in worker.task_process.options.items()
+                if joint_controls(cfg)
+            }
+            host = getattr(self.cpu, "host", None)
+            profile = fingerprint(
+                [
+                    device_signature(info),
+                    worker.mig_uuid,
+                    asdict(host) if host else None,
+                    getattr(self.cpu, "capacity", None),
+                    self.vram_reserve_mb,
+                    self.scheduling_policy,
+                    self.predictive_warmup,
+                    self.cluster.forecast.enabled,
+                    {
+                        k: runtime.get(k)
+                        for k in (
+                            "worker_cpu_threads",
+                            "worker_cuda_warmup",
+                            "model_cache_mb",
+                            "model_cpu_cache_mb",
+                            "model_shared_cache_mb",
+                            "model_warmup",
+                            "mps_mode",
+                        )
+                    },
+                    configs,
+                ]
+            )
         return tuner.may_expand(
-            workers=self._count(gpu),
+            workers=count,
             jobs=jobs,
             batches=batches,
             startup_ms=1000 * pool.startup_seconds.get(gpu, 0),
-            model=self._model(task),
-            cold_ms=(
-                None
-                if not task.requires_model_cache or worker.preloads(task)
-                else max(worker.warmup_ms(task), self.predictor.cold_load_ms(gpu, task))
-            ),
+            model=next(iter(variants), self._model(task)),
+            cold_ms=max(lazy_ms, sum(variants.values())) if variants else None,
             rate=rate,
             forecast_jobs=forecast_jobs,
             joint=joint,
+            profile=profile,
+            parallel_batches=parallel_batches if joint else 0,
+            variants=len(variants),
         )
 
     def _scale(self, ready: int, tasks: list[GPUTask]) -> None:
@@ -1752,7 +1861,7 @@ class GPUScheduler:
                     eligible.append(gpu)
 
         async def resize() -> None:
-            before = len(pool.workers)
+            before = set(pool.workers)
             try:
                 if ready:
                     await self._relieve_stall()
@@ -1769,15 +1878,20 @@ class GPUScheduler:
                     selected = min(eligible, key=self._count)
                     self._launch_mb[selected] = startup.get(selected, 0)
                     self._tuning[selected].idle()
+                    self._tuning[selected].launching(time.perf_counter())
                 await pool.auto_scale(ready, eligible_gpus=eligible)
             # Process creation can fail in worker-specific initialization code.
             except Exception:
                 logger.exception("Could not adjust worker count")
             finally:
                 self._launch_mb.clear()
-            if before != len(pool.workers):
+            if before != set(pool.workers):
                 for gpu in pool.gpu_ids:
-                    self._tuning[gpu].resize(self._count(gpu))
+                    tuner = self._tuning[gpu]
+                    tuner.resize(self._count(gpu))
+                    for wid in pool.workers.keys() - before:
+                        if gpu in pool.worker_assignments[wid]:
+                            tuner.begin_trial(wid, time.perf_counter())
                 self.queue_manager.wake()
 
         self._scaling = asyncio.create_task(resize(), name="gpu-worker-scaling")
@@ -2127,6 +2241,19 @@ class GPUScheduler:
         cold = load - (result.model_restore_time or 0)
         if cold > 0 and result.worker_id in members:
             tuner.warmed(self._model(task), cold * 1000)
+        if gpu in self._launch_mb and tuner.proposal:
+            tuner.proposal.completed += n
+        if tuner.trial or tuner.retired_trial:
+            tuner.record_trial(
+                n,
+                result.worker_id,
+                self._model(task),
+                1000 * cold,
+                1000 * (result.execution_time or 0),
+                self.predictor.service_ms(gpu, task, n),
+            )
+            if tuner.check_trial(time.perf_counter()):
+                return
         if (
             self._pending < pool.scale_up_threshold
             or gpu in pool.draining_gpus
@@ -2185,7 +2312,13 @@ class GPUScheduler:
         else:
             return
         if self._count(gpu) > target:
-            await pool.set_gpu_target(gpu, target)
+            # Keep the original warm worker, even when it finishes first.
+            # The new process can finish its current claims before retiring.
+            retiring = self._tuning[gpu].retiring
+            if retiring and retiring in pool.workers and gpu not in pool.draining_gpus:
+                await pool.retire_replica(gpu, retiring, target)
+            else:
+                await pool.set_gpu_target(gpu, target)
             self._tuning[gpu].resize(self._count(gpu))
 
     @staticmethod

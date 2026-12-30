@@ -68,6 +68,8 @@ class WorkerPool:
         )
         self._startup_mb = 0
         self.startup_seconds: dict[int, float] = {}
+        self.optimized: dict | None = None
+        self._prior_limits: tuple[int, bool] | None = None
         self.workers_per_gpu = workers_per_gpu
         self.max_workers = (
             max_workers if max_workers is not None else workers_per_gpu * len(gpu_ids)
@@ -139,6 +141,21 @@ class WorkerPool:
             )
             async with self._scale_lock:
                 await self._resize(initial)
+                config = self.runtime_config or {}
+                if (
+                    config.get("optimization_file")
+                    and "local_device" not in config
+                    and self.workers
+                ):
+                    from ..optimization_profile import configure_pool
+
+                    prior = (self.max_workers, self.auto_scaling)
+                    self.optimized = configure_pool(self, config["optimization_file"])
+                    if self.optimized:
+                        self._prior_limits = prior
+                        await self._resize(self.max_workers)
+                        if len(self.workers) != self.max_workers:
+                            raise RuntimeError("Cannot fit the optimized worker count")
             if not self.is_running:
                 return
             self.monitor_task = asyncio.create_task(
@@ -171,6 +188,10 @@ class WorkerPool:
             self.busy_workers.clear()
             self.worker_last_activity.clear()
             self._restart_targets.clear()
+            if self._prior_limits is not None:
+                self.max_workers, self.auto_scaling = self._prior_limits
+                self._prior_limits = None
+                self.optimized = None
             self.context_manager.cleanup_all()
 
     def gpu_info(self) -> dict[int, GPUInfo]:
@@ -240,6 +261,10 @@ class WorkerPool:
             return None
         try:
             await worker.start()
+            if self.optimized:
+                from ..optimization_profile import bind_plan
+
+                bind_plan(worker.task_process, self.optimized)
             if gpu_id in self.draining_gpus or not self.is_running:
                 await worker.stop()
                 return None
@@ -332,6 +357,17 @@ class WorkerPool:
                 ),
             )
             await self._remove_worker(wid)
+
+    async def retire_replica(self, gpu_id: int, wid: str, target: int) -> None:
+        """Only retire the losing replica, never another worker's live claims."""
+        async with self._scale_lock:
+            if (
+                self.auto_scaling
+                and len(self.workers) > self.min_workers
+                and self._count(gpu_id) > target
+                and gpu_id in self.worker_assignments.get(wid, ())
+            ):
+                await self._remove_worker(wid)
 
     async def set_gpu_target(self, gpu_id: int, n: int) -> bool:
         """Adjust only one device. Never interrupt a reservation to shrink it."""

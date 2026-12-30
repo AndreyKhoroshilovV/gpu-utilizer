@@ -502,9 +502,14 @@ class Runtime:
         self.artifacts = ArtifactStore(
             runtime_config.get("artifact_root", settings.artifact_root)
         )
+        self.startup_ms = {"libraries": 0.0, "cuda": 0.0, "weights": 0.0}
         if runtime_config.get("worker_cuda_warmup", False):
             self._initialize_cuda()
-        self._preload(runtime_config.get("model_warmup", settings.model_warmup))
+        requested = runtime_config.get("model_warmup", settings.model_warmup)
+        if requested:
+            started = time.perf_counter()
+            self._preload(requested)
+            self.startup_ms["weights"] = 1000 * (time.perf_counter() - started)
         self.cpu = ThreadPoolExecutor(max_workers=2, thread_name_prefix="gpu-io")
         self._readers: ThreadPoolExecutor | None = None
         self._stages: dict[str, tuple[int, ThreadPoolExecutor]] = {}
@@ -522,6 +527,7 @@ class Runtime:
         """Explicitly create a context and reusable streams without loading weights."""
         if not self.gpu_ids:
             return False
+        started = time.perf_counter()
         try:
             import torch
         except ModuleNotFoundError as exc:
@@ -529,6 +535,8 @@ class Runtime:
                 return False
             raise
 
+        imported = time.perf_counter()
+        self.startup_ms["libraries"] += 1000 * (imported - started)
         cuda = torch.cuda
         if not cuda.is_available():
             return False
@@ -539,6 +547,7 @@ class Runtime:
                 self.pool.stream = cuda.Stream()
             if not self.compute_streams:
                 self.compute_streams.append(cuda.Stream())
+        self.startup_ms["cuda"] += 1000 * (time.perf_counter() - imported)
         return self.cuda_ready
 
     def shutdown(self) -> None:
@@ -987,7 +996,9 @@ class Runtime:
             else:
                 _, name, items, *controls = request
                 models.preferred = controls[1] if len(controls) > 1 else None
-                if controls and self._adaptive:
+                # Only the parent sends CPU controls. A pinned plan may also
+                # select automatic handler fields when online tuning is off.
+                if controls:
                     timing.controls = controls[0]
                 handler = get_handler(name)
                 cuda = _torch_cuda()
@@ -1064,7 +1075,7 @@ class Runtime:
         if self.profile_batches:
             meta["cpu_staging_seconds"] = timing.staging
         meta["ram_mb"] = process_memory_mb()
-        if self._adaptive:
+        if self._adaptive or (len(request) > 3 and request[0] == "run" and request[3]):
             meta["cpu_controls"] = timing.controls
         if timing.peak_preparing_batches or timing.decode:
             meta["cpu_decode_seconds"] = timing.decode

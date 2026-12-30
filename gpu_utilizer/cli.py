@@ -22,6 +22,7 @@ from .dependencies import deps
 from .diagnostics import benchmark, doctor
 from .launcher import run
 from .models.task import GPUTask, Priority
+from .optimize import optimize
 from .starter import demo, init
 
 
@@ -73,6 +74,9 @@ def main(debug: bool = False, log_level: str | None = None) -> None:
         "doctor",
         "init",
         "benchmark",
+        "optimize",
+        "recommend",
+        "demo",
         "deps",
         "run",
     }:
@@ -88,6 +92,7 @@ main.add_command(doctor)
 main.add_command(deps)
 main.add_command(run)
 main.add_command(benchmark)
+main.add_command(optimize)
 main.add_command(init)
 main.add_command(demo)
 
@@ -456,7 +461,7 @@ def recommend(
     max_vram_mib: int | None,
     max_p95_ms: float | None,
 ) -> None:
-    """Choose a configuration from a scripts.gpu_benchmark JSON report."""
+    """Choose a configuration from gpu-util optimize or scripts.gpu_benchmark JSON."""
     from .core.capacity import recommend as estimate
 
     _show(

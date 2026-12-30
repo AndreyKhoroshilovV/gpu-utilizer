@@ -30,6 +30,10 @@ const metrics = {
 };
 const routes = new Map([
     ["/", ["templates/index.html", "text/html"]],
+    ["/demo", ["templates/demo.html", "text/html"]],
+    ["/static/js/demo.js", ["static/js/demo.js", "text/javascript"]],
+    ["/static/css/demo.css", ["static/css/demo.css", "text/css"]],
+    ["/static/demo.svg", ["static/demo.svg", "image/svg+xml"]],
     ["/login", ["templates/login.html", "text/html"]],
     ["/static/js/ru.js", ["static/js/ru.js", "text/javascript"]],
     ["/static/js/i18n.js", ["static/js/i18n.js", "text/javascript"]],
@@ -64,6 +68,10 @@ function fixture(calls, auth) {
             res.writeHead(status, {"Content-Type": "application/json"});
             res.end(JSON.stringify(data));
         };
+        if (path === "/snapshot") {
+            if (req.headers.authorization !== "Bearer test-demo") return json({}, 401);
+            return json(auth.snapshot);
+        }
         if (path === "/health") return json({status: "healthy"});
         if (path === "/auth/config") return json(auth.config);
         if (req.method !== "GET" && req.headers["x-gpu-csrf"] !== "1") {
@@ -257,6 +265,33 @@ async function browserPage(child) {
     return {command, evaluate, until, errors};
 }
 
+async function checkDemo(base, auth, page, screenshot) {
+    const {command, evaluate, until} = page;
+    auth.snapshot = {
+        device: "Test GPU", total_mib: 8192, jobs: 6, batches: 1, recent: [6],
+        last: {jobs: 6, batches: [6], passes: [4, 2], jobs_per_s: 120, p95_ms: 50, device_mib: 1600,
+            classes: [1, 2, 3, 4, 5, 6]},
+    };
+    await command("Page.navigate", {url: base + "/demo#test-demo"});
+    await until("document.getElementById('status')?.textContent === 'Live results'");
+    assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#passes b'), b => b.textContent)"), ["4", "2"]);
+    await evaluate("document.getElementById('freeze').click()");
+    auth.snapshot = {...auth.snapshot, jobs: 12, batches: 2, recent: [6, 6]};
+    await until("document.getElementById('jobs').textContent === '12'");
+    assert.equal(await evaluate("document.querySelectorAll('#bars rect').length"), 1);
+    await evaluate("document.getElementById('freeze').click()");
+    assert.equal(await evaluate("document.querySelectorAll('#bars rect').length"), 2);
+    for (const code of ["ru", "en"]) {
+        await evaluate("document.getElementById('language').value='" + code + "'; document.getElementById('language').dispatchEvent(new Event('change'))");
+        assert.equal(await evaluate("document.documentElement.lang"), code);
+        assert.equal(await evaluate("document.querySelector('h1').textContent"), code === "ru" ? "Из очереди на GPU" : "From queue to GPU");
+        for (const width of [375, 1366]) {
+            await screenshot("demo-" + code, width);
+            assert.ok(await evaluate("document.getElementById('plot').getBoundingClientRect().top > document.getElementById('freeze').getBoundingClientRect().bottom"));
+        }
+    }
+}
+
 test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, group cancellation and drain", {
     skip: !process.env.CHROME_BIN, timeout: 45000,
 }, async () => {
@@ -311,6 +346,7 @@ test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, g
         await command("Page.addScriptToEvaluateOnNewDocument", {source: "window.confirm=()=>true"});
         const base = "http://127.0.0.1:" + server.address().port;
         await size(1366);
+        await checkDemo(base, auth, page, screenshot);
         await command("Page.navigate", {url: base});
         await waitForLogin();
         assert.ok(await evaluate("document.documentElement.lang === 'en' && $('language').value === 'en'"));

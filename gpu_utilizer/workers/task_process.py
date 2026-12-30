@@ -110,6 +110,7 @@ def _child_main(
 
     try:
         mps_state = configure_mps(runtime_config or {}, gpu_ids, mig_uuid)
+        imports_started = time.perf_counter()
         load_handler_modules(handler_modules)
         if (runtime_config or {}).get("adaptive_cpu") and threads:
             # Only mutate library pools before the first dispatch in a fresh
@@ -121,6 +122,7 @@ def _child_main(
                     torch.set_num_interop_threads(1)
                 except RuntimeError:
                     logger.warning("Handler import already initialized Torch inter-op")
+        import_ms = 1000 * (time.perf_counter() - imports_started)
         runtime = Runtime(worker_id, gpu_ids, yield_event, runtime_config or {})
         send_lock = threading.Lock()
         sent_at: dict[str, float] = {}
@@ -147,6 +149,10 @@ def _child_main(
                 runtime.cuda_ready,
                 model_windows(),
                 runtime.models.budget,
+                {
+                    **runtime.startup_ms,
+                    "libraries": runtime.startup_ms["libraries"] + import_ms,
+                },
             )
         )
         runtime.models.events.clear()
@@ -220,6 +226,8 @@ class TaskProcess:
         self.handler_modules = list(handler_modules or [])
         self.runtime_config = dict(runtime_config or {})
         self.cpu_controls: dict[str, int] = {}
+        self.tuned_handler: str | None = None
+        self.tuned_controls: dict[str, int] = {}
         self.preferred_models: list[tuple[str, str, str]] | None = None
         self.shared_memory_threshold = int(
             self.runtime_config.get("shared_memory_threshold_bytes", 1024 * 1024)
@@ -246,6 +254,7 @@ class TaskProcess:
         self.preload_events: list[dict[str, Any]] = []
         self.preload_count = 0
         self.preload_ms = 0.0
+        self.startup_ms: dict[str, float] = {}
         self.meta: dict[str, Any] = {}
         self._yield_event: Event | None = None
         self.restarts = 0
@@ -278,6 +287,8 @@ class TaskProcess:
         self.mps_state = "unchecked"
         self.started_at = None
         self.cuda_ready = False
+        self.startup_ms = {}
+        started = time.perf_counter()
         parent_conn, child_conn = _MP.Pipe(duplex=True)
         self._yield_event = _MP.Event()
         process = _MP.Process(
@@ -345,9 +356,22 @@ class TaskProcess:
         self.cuda_ready = bool(resources and resources[0])
         self.model_windows = resources[1] if len(resources) > 1 else {}
         self.model_budget_mb = resources[2] if len(resources) > 2 else 0
+        # Wall time includes process creation, interpreter startup and the IPC
+        # handshake. Child phase timings are disjoint parts of that interval.
+        self.startup_ms = resources[3] if len(resources) > 3 else {}
+        wall_ms = 1000 * (time.perf_counter() - started)
+        self.startup_ms["process"] = max(0.0, wall_ms - sum(self.startup_ms.values()))
         self.preload_count += len(self.initial_models)
         self.preload_ms += sum(m["load_ms"] for m in self.initial_models)
         self.handlers = sorted(self.options)
+        if self.tuned_handler is not None:
+            from ..optimization_profile import bind_plan
+
+            try:
+                bind_plan(self, self.runtime_config["tuned_plan"])
+            except BaseException:
+                await self._reap()
+                raise
         self.started_at = time.time()
         logger.info(
             "Worker %s process started (pid %s, GPUs %s, handlers: %s)",
@@ -473,8 +497,11 @@ class TaskProcess:
             time.perf_counter_ns() if self.runtime_config.get("profile_batches") else 0
         )
         request: tuple = ("run", handler_name, items)
-        if self.cpu_controls or self.preferred_models:
-            request += (self.cpu_controls.copy(),)
+        controls = self.cpu_controls
+        if not controls and self.tuned_handler == handler_name:
+            controls = self.tuned_controls
+        if controls or self.preferred_models:
+            request += (controls.copy(),)
         if self.preferred_models:
             request += (self.preferred_models,)
         reply = await self._exchange(request, timeout)

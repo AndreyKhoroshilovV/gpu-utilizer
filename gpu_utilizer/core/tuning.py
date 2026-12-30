@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import math
+import time
 from collections import Counter, deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+
+from gpu_utilizer.core.scaling_history import (
+    RETRY_AFTER,
+    Proposal,
+    ScalingHistory,
+    Trial,
+    describe_mix,
+    fingerprint,
+)
 
 
 def joint_controls(config: dict) -> bool:
@@ -24,7 +34,7 @@ def joint_controls(config: dict) -> bool:
 def parallel_limit(config: dict, workers: int) -> int:
     """Split the handler's logical batch budget, preserving a full microbatch."""
     return max(
-        config["cpu"].get("microbatch_size", 1),
+        int(config["cpu"].get("microbatch_size") or 1),
         math.ceil(config["max_batch_size"] / workers),
     )
 
@@ -70,9 +80,17 @@ class DeviceTuner:
         self._sustained_jobs = 0
         self._initial_backlog = 0
         self._refill_rejected = False
+        self._retry_refill_at = 0.0
         self._widths: dict[tuple, float] = {}
         self._warm_ms: dict[tuple, float] = {}
         self._probe: dict[str, Any] = {}
+        self.history = ScalingHistory()
+        self.proposal: Proposal | None = None
+        self.trial: Trial | None = None
+        self.retired_trial: Trial | None = None
+        self.retiring: str | None = None
+        self.startup_phases: dict[str, float] = {}
+        self._trial_summary: dict[str, Any] = {}
         self.batch_loss = 0.0
         self._cooldown = 0.0
         self._workload: dict[tuple, float] = {}
@@ -101,6 +119,9 @@ class DeviceTuner:
             self._warm_ms.pop(next(iter(self._warm_ms)))
         self._warm_ms[model] = ms
 
+    def load_estimate(self, model: tuple, predicted_ms: float) -> float:
+        return max(predicted_ms, self._warm_ms.get(model, 0.0))
+
     def may_expand(
         self,
         *,
@@ -113,6 +134,9 @@ class DeviceTuner:
         rate: float,
         forecast_jobs: float = 0,
         joint: bool = False,
+        profile: str = "",
+        parallel_batches: int = 0,
+        variants: int = 1,
     ) -> bool:
         """Can a replica join before this demand drains without splitting batches?"""
         # None means startup already covers the loader or no model is needed.
@@ -127,6 +151,22 @@ class DeviceTuner:
         before = min(jobs, max(batches, workers))
         after = min(jobs, max(batches, workers + 1))
         loss = 1 - before / after if after else 0.0
+        self.proposal = None
+        scope = ""
+        mix: dict[str, int] = {}
+        prior = None
+        if joint and self._joint and profile and service > 0 and jobs:
+            scope = fingerprint([profile, workers])
+            mix = describe_mix(self._workload)
+            prior = self.history.lookup(scope, jobs, service, mix)
+            if prior:
+                warm_ms = max(warm_ms, prior.cold_ms)
+        parallel_loss = (
+            max(0.0, 1 - before / max(after, parallel_batches)) if after else 0.0
+        )
+        parallel = not (variants > 1 and parallel_loss >= 0.25)
+        if prior and prior.reason in ("pipeline", "parallel"):
+            parallel = prior.reason == "parallel"
         backlog_ms = 1000 * (jobs + forecast_jobs) / service if service else None
         # A closed-loop client can keep a small, full queue indefinitely.
         # Credit continuing arrivals only after processing several queue
@@ -134,14 +174,26 @@ class DeviceTuner:
         sustained = (
             joint
             and self._joint
-            and not self._refill_rejected
+            and (not self._refill_rejected or time.monotonic() >= self._retry_refill_at)
             and workers == self._width
             and batches > workers
+            # A closed-loop client can stop refilling without an idle gap. A
+            # shrinking tail also falls out of the history's comparable range.
+            # Price it on remaining work until a new baseline confirms demand.
+            and self.last is not None
+            and 2 * jobs >= self.last.pending
             and self._sustained_jobs >= max(24, 2 * jobs, 2 * self._initial_backlog)
             and self._sustained_s >= max(5.0, 2 * (startup_ms + warm_ms) / 1000)
         )
         reason = "capacity"
-        if loss > 0 and not forecast_jobs:
+        if (
+            prior
+            and prior.reason not in ("pipeline", "parallel")
+            and time.time() - prior.at < RETRY_AFTER
+            and forecast_jobs <= jobs
+        ):
+            reason = "previous_rollback"
+        elif loss > 0 and not forecast_jobs:
             reason = "batch_split"
         elif backlog_ms is None or (
             backlog_ms <= startup_ms + warm_ms and not sustained
@@ -152,16 +204,126 @@ class DeviceTuner:
             "startup_ms": round(startup_ms, 2),
             "warmup_ms": round(warm_ms, 2),
             "backlog_ms": round(backlog_ms, 2) if backlog_ms is not None else None,
-            "projected_batch_loss": round(loss, 4),
+            "projected_batch_loss": round(
+                max(loss, parallel_loss if parallel else 0), 4
+            ),
         }
+        if scope:
+            self._probe.update(
+                variants=variants,
+                parallel_batch_loss=round(parallel_loss, 4),
+                profile="parallel" if parallel else "pipeline",
+                previous=prior.reason if prior else None,
+            )
+            if reason == "capacity":
+                self.proposal = Proposal(
+                    scope, mix, jobs, service, warm_ms, parallel, startup_ms
+                )
         if sustained:
             self._probe["sustained"] = True
         return reason == "capacity"
+
+    def launching(self, now: float) -> None:
+        if self.proposal:
+            self.proposal.started = now
+
+    def begin_trial(self, worker: str, now: float) -> None:
+        """Bound the *entire* probe, including lazy loading and both profiles."""
+        p = self.proposal
+        self.proposal = None
+        if (
+            not p
+            or not self.best
+            or self._width <= self.best.workers
+            or not self._joint
+        ):
+            return
+        if not p.parallel:
+            self.parallel_workers = 0
+            self.reason = "pipeline_profile"
+        # Two windows of 48 batches each at the previous service rate plus
+        # the estimated warmup. A model change cannot reset this deadline.
+        budget = min(
+            60.0, max(5.0, (p.startup_ms + p.warm_ms) / 1000 + self.best.seconds * 4)
+        )
+        started = p.started if p.started is not None else now
+        self.trial = Trial(p, started, budget, worker, p.completed)
+        self.batch_loss = 0.0
+
+    def _finish_trial(self, reason: str) -> None:
+        trial = self.trial
+        if trial:
+            trial.finish(self.history, reason, self.batch_loss)
+            self._trial_summary = {
+                "outcome": reason,
+                "completed": trial.completed,
+                "warmup_ms": round(trial.cold_ms, 2),
+                "first_batch_ms": trial.first_batch_ms,
+                "budget_s": round(trial.budget, 3),
+            }
+            if reason not in ("parallel", "pipeline"):
+                self.retiring = trial.new_worker
+                self.retired_trial = trial
+            self.trial = None
+
+    def record_trial(
+        self,
+        jobs: int,
+        worker: str | None,
+        model: tuple,
+        cold_ms: float,
+        elapsed_ms: float,
+        service_ms: float | None,
+    ) -> None:
+        trial = self.trial or self.retired_trial
+        if not trial:
+            return
+        trial.record(jobs, worker, model, cold_ms, elapsed_ms, service_ms)
+        if trial.outcome and worker == trial.new_worker:
+            trial.update_cost(self.history)
+            self._trial_summary["warmup_ms"] = round(trial.cold_ms, 2)
+            self._trial_summary["first_batch_ms"] = trial.first_batch_ms
+
+    def check_trial(self, now: float) -> bool:
+        """Cold requests count against the user's time even before a warm window."""
+        trial = self.trial
+        if not trial or not self.best:
+            return False
+        duration = now - trial.started
+        expected = trial.proposal.rate * duration
+        if duration >= trial.budget:
+            reason = "probe_timeout"
+        elif (
+            duration
+            >= max(
+                2.0,
+                self.best.seconds,
+                (trial.proposal.startup_ms + trial.proposal.warm_ms) / 1000,
+            )
+            and expected >= 24
+            and trial.completed < expected * 0.75
+        ):
+            reason = "probe_throughput"
+        else:
+            return False
+        self._finish_trial(reason)
+        self._reset()
+        self.target = self.best.workers
+        self.parallel_workers = self._best_parallel
+        self._refill_rejected = True
+        self._retry_refill_at = time.monotonic() + RETRY_AFTER
+        self.rollbacks += 1
+        self.state = "rollback"
+        self.reason = reason
+        self._cooldown = now + 30
+        return True
 
     def idle(self, *, drained: bool = False) -> None:
         """A new burst must establish its own model access pattern."""
         if drained:
             self._refill_rejected = False
+            self.trial = None
+            self.proposal = None
         self._members.clear()
         self._ready.clear()
         self._loads.clear()
@@ -176,7 +338,8 @@ class DeviceTuner:
         history = self._loads.get(worker)
         if not history or model not in history:
             return False
-        return next(item for item in reversed(history) if item is not None) != model
+        previous: tuple = next(item for item in reversed(history) if item is not None)
+        return previous != model
 
     def loading(self, worker: str, model: tuple) -> None:
         """Pause before a predicted first load, even if siblings keep finishing."""
@@ -212,6 +375,9 @@ class DeviceTuner:
             return
         self.idle()
         self._width = workers
+        self.trial = None
+        self.retired_trial = None
+        self.retiring = None
         self._probe = {}
         if workers != self.target:
             self.best = None
@@ -239,6 +405,7 @@ class DeviceTuner:
 
     def pressure(self, workers: int, now: float, *, reason: str = "memory") -> None:
         """Back off one replica on low VRAM, even during a probe cooldown."""
+        self._finish_trial(reason)
         self.idle()
         self._width = workers
         self._probe = {}
@@ -340,6 +507,7 @@ class DeviceTuner:
             for key, weight in signature.items()
         )
         if self._workload and overlap < 0.5:
+            self.trial = None
             self.idle()
             self._refill_rejected = False
             self._workload = {}
@@ -403,6 +571,7 @@ class DeviceTuner:
                 # Do not keep paying the startup cost on a small replenished
                 # queue that already lost both trials. Real backlog can grow.
                 self._refill_rejected = self._joint
+                self._retry_refill_at = time.monotonic() + RETRY_AFTER
                 self.rollbacks += 1
                 self.state = "rollback"
                 self.reason = "throughput" if speedup < 1.03 else "latency"
@@ -410,8 +579,10 @@ class DeviceTuner:
                     self.reason = "batch_fragmentation"
                 if worse_tail:
                     self.reason = "response_latency"
+                self._finish_trial(self.reason)
                 self._cooldown = now + 30
                 return
+        self._finish_trial("parallel" if self.parallel_workers else "pipeline")
         self.best = trial
         if workers > 1 and self.state == "probe" and self.target == workers:
             self._refill_rejected = False
@@ -444,6 +615,10 @@ class DeviceTuner:
             if self.target > count and self._probe
             else self.reason,
             "probe": self._probe.copy(),
+            "startup_ms": self.startup_phases.copy(),
+            "trial_history": len(self.history.rows),
+            "last_trial": self._trial_summary.copy(),
+            "trial_budget_s": round(self.trial.budget, 3) if self.trial else None,
             "observed_batch_loss": round(self.batch_loss, 4),
             "jobs_per_batch": round(self.last.jobs / self.last.batches, 3)
             if self.last

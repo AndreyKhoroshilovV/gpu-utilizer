@@ -133,14 +133,23 @@ def test_child_limits_preloaded_torch_and_closes_runtime_on_eof(monkeypatch):
     torch.set_num_interop_threads.side_effect = RuntimeError("initialized")
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setattr(ipc, "signal", Mock(signal=Mock(side_effect=ValueError())))
-    monkeypatch.setattr(ipc, "time", SimpleNamespace(monotonic=lambda: 10))
+    monkeypatch.setattr(
+        ipc,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: 10, perf_counter=Mock(side_effect=[1.0, 1.125])
+        ),
+    )
     monkeypatch.setattr(ipc, "configure_mps", Mock(return_value="off"))
     monkeypatch.setattr(handlers, "load_handler_modules", Mock())
     monkeypatch.setenv("OMP_NUM_THREADS", "1")
     monkeypatch.setenv("MKL_NUM_THREADS", "1")
     conn = Mock()
     conn.recv.side_effect = [("work",), EOFError()]
-    worker = Mock(profile_batches=False)
+    worker = Mock(
+        profile_batches=False,
+        startup_ms={"libraries": 0.0, "cuda": 0.0, "weights": 0.0},
+    )
     worker.models.events = []
 
     def execute(request):
@@ -160,6 +169,7 @@ def test_child_limits_preloaded_torch_and_closes_runtime_on_eof(monkeypatch):
     )
     torch.set_num_threads.assert_called_once_with(2)
     torch.set_num_interop_threads.assert_called_once_with(1)
+    assert conn.send.call_args_list[0].args[0][-1]["libraries"] == 125.0
     assert conn.send.call_args_list[1:] == [
         call(("progress", "j", 0.25)),
         call(("progress", "j", 1.0)),

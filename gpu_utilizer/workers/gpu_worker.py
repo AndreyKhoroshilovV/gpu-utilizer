@@ -108,6 +108,7 @@ class GPUWorker:
         self._counters: Counter[str] = Counter()
         self._first_load_ms = 0.0
         self._first_batch: tuple[tuple, float] | None = None
+        self._cold_loads: dict[tuple[str, str, str], float] = {}
         self._models: list[dict[str, Any]] = []
         self._recent_models: deque[tuple[str, str, str, str]] = deque(maxlen=16)
         self._history_start: float | None = None
@@ -519,9 +520,14 @@ class GPUWorker:
             ),
             default=0.0,
         )
+        load = max(load, self.variant_load_ms(task))
         return (
             load if self.task_process.preload_count else max(self._first_load_ms, load)
         )
+
+    def variant_load_ms(self, task: GPUTask) -> float:
+        """Retain direct warmup measurements even after a variant was evicted."""
+        return self._cold_loads.get((task.model, task.version, task.precision), 0.0)
 
     def preload_mb(self, task: GPUTask) -> int:
         """Weights for a cold replica including its full startup set."""
@@ -753,24 +759,39 @@ class GPUWorker:
             return
         if self._history_start != self.task_process.started_at:
             self._recent_models.clear()
+            self._first_batch = None
             self._history_start = self.task_process.started_at
         if task.requires_model_cache and self.has_model(task):
             self._recent_models.append(
                 (resolve_handler_name(task), task.model, task.version, task.precision)
             )
         key = self._profile_key(task, n)
+        variant = (task.model, task.version, task.precision)
+        cold = meta.get("model_load_ms", 0) - meta.get("model_restore_ms", 0)
+        if task.requires_model_cache and cold > 0 and variant not in self._cold_loads:
+            if len(self._cold_loads) >= 128:
+                self._cold_loads.pop(next(iter(self._cold_loads)))
+            self._cold_loads[variant] = cold
         # Lazy imports can happen in prepare(), before the model loader runs.
-        # Compare like-for-like batches to exclude ordinary inference time.
-        if self._counters["batches"] == 1 and meta.get("model_loads"):
-            self._first_batch = (key, duration)
+        # A wider warm batch provides a conservative estimate when a direct
+        # warmup used a single input and the real stream always batches it.
+        if "first_batch" not in self.task_process.startup_ms:
+            self.task_process.startup_ms["first_batch"] = duration * 1000
+            if cold > 0:
+                self._first_batch = (key, duration)
         elif (
             self._first_batch
-            and self._first_batch[0] == key
+            and self._first_batch[0][:-1] == key[:-1]
+            and self._first_batch[0][-1] <= n
             and not meta.get("model_loads")
         ):
             self._first_load_ms = max(
                 self._first_load_ms, 1000 * (self._first_batch[1] - duration)
             )
+            if variant in self._cold_loads:
+                self._cold_loads[variant] = max(
+                    self._cold_loads[variant], self._first_load_ms
+                )
             self._first_batch = None
         if key not in self._profiles and len(self._profiles) >= 128:
             self._profiles.pop(next(iter(self._profiles)))

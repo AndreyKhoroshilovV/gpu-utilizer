@@ -119,6 +119,7 @@ class Settings(BaseSettings):
     strict_telemetry: bool = False
     persist_profiles: bool = True
     adaptive_scheduling: bool = True
+    optimization_file: str | None = ".gpu-utilizer.optimized.json"
     predictive_warmup: bool = True
     enable_preemption: bool = True
     zombie_timeout: PositiveInt = 300
@@ -322,6 +323,7 @@ class Settings(BaseSettings):
                 "worker_cuda_warmup",
                 "shared_memory_threshold_bytes",
                 "worker_cpu_threads",
+                "optimization_file",
             }
         )
 

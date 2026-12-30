@@ -174,7 +174,7 @@ async def test_manual_takeover_stops_idle_sweep_between_workers(monkeypatch, ret
 
 
 def test_idle_child_releases_expired_lease_before_blocking_receive(monkeypatch):
-    worker = Mock(profile_batches=False)
+    worker = Mock(profile_batches=False, startup_ms={"libraries": 0.0})
     worker.models.events = []
     order = Mock()
     worker.models.weights.mappings.expire = order.expire
