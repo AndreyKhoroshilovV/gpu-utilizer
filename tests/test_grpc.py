@@ -231,8 +231,21 @@ async def test_watch_pending_duplicate_order_and_timeout(service):
     assert not q._result_waiters
 
 
+@pytest.fixture
+async def remote_agent(service):
+    # A separate agent shares the Redis server but has no in-process subscribers.
+    # This keeps the test on the Pub/Sub path even for a tiny result.
+    _, q, _ = service
+    agent = queue_manager.QueueManager(namespace=q.queue_prefix)
+    await agent.connect()
+    try:
+        yield agent
+    finally:
+        await agent.disconnect()
+
+
 async def test_watch_reads_only_changed_ids_and_recovers_lost_events(
-    service, monkeypatch
+    service, monkeypatch, remote_agent
 ):
     """Recover missed events without rereading every pending job."""
     client, q, _ = service
@@ -249,12 +262,12 @@ async def test_watch_reads_only_changed_ids_and_recovers_lost_events(
     async with asyncio.timeout(5):
         waiting = asyncio.create_task(client.wait_for_results(ids, 4))
         assert await reads.get() == ids
-        await finish(q, ids[1])
+        await finish(remote_agent, ids[1])
         assert await reads.get() == [ids[1]]
         q._listener.cancel()
         await asyncio.gather(q._listener, return_exceptions=True)
-        await finish(q, ids[0])
-        await finish(q, ids[2])
+        await finish(remote_agent, ids[0])
+        await finish(remote_agent, ids[2])
         assert [r.result_data for r in await waiting] == [1, 2, 3]
         assert await reads.get() == [ids[0], ids[2]]
     assert not q._result_waiters

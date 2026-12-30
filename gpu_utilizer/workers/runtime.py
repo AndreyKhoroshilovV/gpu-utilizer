@@ -395,6 +395,19 @@ def _prepare(
     return _Prepared(prepared)
 
 
+def _result_hook(fn: Callable[..., Any], ctx: TaskContext, value: Any) -> Any:
+    # A queued finalizer may start well after the worker submitted it.
+    if ctx.is_cancelled():
+        return None
+    try:
+        return _call(fn, ctx, value)
+    except (Exception, asyncio.CancelledError):
+        # A cooperative callback may abort while its siblings still need results.
+        if not ctx.is_cancelled():
+            raise
+        return None
+
+
 def _finish(
     handler: RegisteredHandler,
     timing: _Timing,
@@ -413,25 +426,33 @@ def _finish(
     if timing.finalizers and fn and not after:
         # A finalizer only owns its own result. Publish artifacts in order
         # after all callbacks have succeeded and drain on the first failure.
-        futures = []
+        futures = {}
+        finalized: list[Any] = [None] * len(entries)
         try:
-            for (ctx, _), value in zip(entries, results, strict=True):
+            for i, ((ctx, _), value) in enumerate(zip(entries, results, strict=True)):
+                if ctx.is_cancelled():
+                    continue
                 local = replace(ctx, _cache=_NO_MODELS, batch=[])
-                futures.append(timing.finalizers.submit(_call, fn, local, value))
-            results = [f.result() for f in futures]
+                futures[i] = timing.finalizers.submit(_result_hook, fn, local, value)
+            for i, future in futures.items():
+                finalized[i] = future.result()
+            results = finalized
         finally:
-            for future in futures:
+            for future in futures.values():
                 future.cancel()
-            for future in futures:
+            for future in futures.values():
                 if not future.cancelled():
                     future.exception()
         fn = None
     for (ctx, _), value in zip(entries, results, strict=True):
         if fn:
-            value = _call(fn, ctx, value)
+            value = _result_hook(fn, ctx, value)
         for hook in after:
-            _call(hook, ctx, value)
-        if isinstance(value, Checkpoint):
+            _result_hook(hook, ctx, value)
+        if ctx.is_cancelled():
+            # Keep the original position without publishing an artifact or checkpoint.
+            values.append(("ok", None))
+        elif isinstance(value, Checkpoint):
             json.dumps(value.state, allow_nan=False)
             values.append(("yielded", value.state, value.progress))
         elif isinstance(value, (bytes, bytearray)):

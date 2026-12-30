@@ -224,7 +224,7 @@ async def test_remote_group_cancellation_notifies_every_lane(
             r is not None and r.status == JobStatus.CANCELLED
             for r in await q.get_results(jobs)
         )
-        assert not await q.cancelled_jobs([])
+        assert not await q.cancelled_jobs({})
 
 
 async def test_lost_lease_is_not_a_terminal_cancellation(scheduler_queue):

@@ -48,6 +48,6 @@ def cancellation_probe(slots: Any, index: int) -> Callable[[], bool] | None:
         return None
 
     def cancelled() -> bool:
-        return slots[index + 1] == generation
+        return bool(slots[index + 1] == generation)
 
     return cancelled

@@ -347,6 +347,10 @@ test("dashboard sessions, i18n, roles, keys, device history, diagnostics, SSE, g
         const base = "http://127.0.0.1:" + server.address().port;
         await size(1366);
         await checkDemo(base, auth, page, screenshot);
+        // The demo and login share an origin. Only the language may persist.
+        assert.deepEqual(await evaluate("Object.entries(localStorage)"), [["gpu-utilizer-language", "en"]]);
+        assert.equal(await evaluate("sessionStorage.length"), 0);
+        await evaluate("localStorage.removeItem('gpu-utilizer-language')");
         await command("Page.navigate", {url: base});
         await waitForLogin();
         assert.ok(await evaluate("document.documentElement.lang === 'en' && $('language').value === 'en'"));

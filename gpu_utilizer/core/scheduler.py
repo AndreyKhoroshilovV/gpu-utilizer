@@ -103,6 +103,7 @@ class Flight:
     run: asyncio.Task | None = None
     assigned_at: float = field(default_factory=time.monotonic)
     cancel_timer: asyncio.TimerHandle | None = None
+    lost_during_execution: bool = False
 
     def remaining_ms(self) -> float | None:
         duration = self.plan.completion_ms
@@ -2386,29 +2387,42 @@ class GPUScheduler:
             logger.exception("Could not commit attempt for %s", claim.job_id)
 
     async def _check_cancellations(self) -> None:
-        active = {
-            claim.job_id: (flight, claim.attempt)
-            for flight in self._flights.values()
-            if flight.executing
-            for claim in flight.claims
-            if claim.job_id not in flight.cancelled
-        }
+        active = {}
+        superseded = []
+        for flight in self._flights.values():
+            if not flight.executing:
+                continue
+            for claim in flight.claims:
+                jid = claim.job_id
+                if jid in flight.cancelled:
+                    continue
+                # A lease can expire and be reclaimed on another local worker
+                # before the previous process has returned its reply.
+                if self.running_jobs.get(jid, flight) is not flight:
+                    superseded.append((flight, jid))
+                else:
+                    active[jid] = (flight, claim.attempt)
+        for flight, jid in superseded:
+            await self._cancel_member(flight, jid, terminal=False)
         if active:
             lost = await self.queue_manager.lost_attempts(
                 {jid: item[1] for jid, item in active.items()}
             )
             if not lost:
                 return
-            try:
-                cancelled = await self.queue_manager.cancelled_jobs(lost)
-            except (RedisError, OSError):
-                # The attempt is already fenced. Never continue unowned work
-                # or signal a terminal cancellation without confirmation.
-                cancelled = set()
-            for jid in lost:
-                await self._cancel_member(
-                    active[jid][0], jid, terminal=jid in cancelled
-                )
+            await self._retire_attempts({jid: active[jid] for jid in lost})
+
+    async def _retire_attempts(self, lost: dict[str, tuple[Flight, str]]) -> None:
+        try:
+            cancelled = await self.queue_manager.cancelled_jobs(
+                {jid: item[1] for jid, item in lost.items()}
+            )
+        except (RedisError, OSError):
+            # The attempt is already fenced. Never continue unowned work
+            # or signal a terminal cancellation without confirmation.
+            cancelled = set()
+        for jid, (flight, _) in lost.items():
+            await self._cancel_member(flight, jid, terminal=jid in cancelled)
 
     def _force_cancel(self, flight: Flight) -> None:
         """A timer belongs to one flight, never to the next job on that worker."""
@@ -2431,10 +2445,14 @@ class GPUScheduler:
         worker = self._pool.workers[wid]
         if terminal:
             worker.task_process.cancellation.request(job_id, claim.attempt)
+        else:
+            flight.lost_during_execution = True
         # A partial cancellation never terminates the process serving live siblings.
         if len(flight.cancelled) != len(flight.claims):
             return
-        if not terminal or not self.cancellation_grace_period:
+        # A fenced attempt cannot earn a grace period from a sibling, even
+        # when the two events were observed in separate polling rounds.
+        if flight.lost_during_execution or not self.cancellation_grace_period:
             await worker.cancel()
             return
         flight.cancel_timer = asyncio.get_running_loop().call_later(
@@ -2447,5 +2465,7 @@ class GPUScheduler:
         if not await self.queue_manager.cancel_job(job_id):
             return False
         if flight:
-            await self._cancel_member(flight, job_id)
+            # The same ID could have been reclaimed during the Redis round trip.
+            claim = next(c for c in flight.claims if c.job_id == job_id)
+            await self._retire_attempts({job_id: (flight, claim.attempt)})
         return True

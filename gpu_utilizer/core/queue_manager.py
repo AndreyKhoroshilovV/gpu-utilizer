@@ -1057,7 +1057,9 @@ class QueueManager:
         for i, (job_id, result, token) in enumerate(items):
             if not self._matches_result(job_id, token, result):
                 continue
-            submitted.append(i)
+            # Keep each acknowledgement tied to the exact command while
+            # the Redis request is in flight, even if the caller reuses items.
+            submitted.append((i, job_id, token))
             if result.status != JobStatus.COMPLETED:
                 raise ValueError("complete_tasks accepts only completed results")
             mode, message, code = "completed", "", ""
@@ -1121,16 +1123,17 @@ class QueueManager:
         finally:
             # With a partial reply only Redis knows the committed subset.
             # Do not keep ambiguous attempts alive or requeue successes.
-            for i in submitted:
-                job_id, _, token = items[i]
+            for _, job_id, token in submitted:
                 self._forget(job_id, token)
         self.wake()
-        for i, state, (_, args) in zip(submitted, states, commands, strict=True):
+        for (i, job_id, _), state, (_, args) in zip(
+            submitted, states, commands, strict=True
+        ):
             if isinstance(state, list):
                 state, info = state
                 if state == b"completed":
-                    for notify in self._result_waiters.get(args[0], ()):
-                        notify(args[0], (info, args[3]))
+                    for notify in self._result_waiters.get(job_id, ()):
+                        notify(job_id, (info, args[3]))
             accepted[i] = state == b"completed"
         return accepted
 
@@ -1325,19 +1328,18 @@ class QueueManager:
         # A client can stop reading as soon as it receives the terminal state.
         yield row
 
-    async def cancelled_jobs(self, ids: Iterable[str]) -> set[str]:
-        """Distinguish terminal cancellation from lease loss on a remote agent."""
-        keys = list(ids)
-        if not keys:
+    async def cancelled_jobs(self, attempts: dict[str, str]) -> set[str]:
+        """Only signal the attempt for which cancellation was accepted."""
+        if not attempts:
             return set()
         async with self.db.pipeline(transaction=False) as pipe:
-            for jid in keys:
-                pipe.hget(self.job_key(jid), "status")
+            for jid in attempts:
+                pipe.hmget(self.job_key(jid), "status", "attempt")
             states = await pipe.execute()
         return {
             jid
-            for jid, state in zip(keys, states, strict=True)
-            if state == b"cancelled"
+            for jid, (state, token) in zip(attempts, states, strict=True)
+            if state == b"cancelled" and token == attempts[jid].encode()
         }
 
     async def is_cancelled(self, job_id: str, *, attempt: str | None = None) -> bool:

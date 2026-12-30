@@ -95,6 +95,31 @@ async def test_acknowledgements_are_per_job_with_large_invalid_and_cancelled_res
         assert not q._result_waiters
 
 
+@pytest.mark.parametrize("reuse", [list.reverse, list.clear])
+async def test_caller_reusing_submission_buffer_cannot_redirect_results(
+    scheduler_queue, monkeypatch, reuse
+):
+    q = scheduler_queue
+    ids, error = await q.submit_batch([(task(), i) for i in range(2)])
+    assert not error
+    claims = await q.claim_tasks(ids, "worker")
+    commits = [(c[0], success(c, c[0]), q.attempt_id(c[0])) for c in claims]
+    execute = q._run_batch
+
+    async def reuse_list(*args):
+        reply = await execute(*args)
+        reuse(commits)
+        return reply
+
+    async with subscribed(q, ids[:1]) as first, subscribed(q, ids[1:]) as second:
+        monkeypatch.setattr(q, "_run_batch", reuse_list)
+        assert await q.complete_tasks(commits) == [True, True]
+        for jid, stream in zip(ids, [first, second], strict=True):
+            assert not q.attempt_id(jid)
+            (result,) = await anext(stream)
+            assert result.result_data == jid and result == await q.get_result(jid)
+
+
 async def test_late_commit_from_previous_attempt_cannot_wake_with_stale_data(
     scheduler_queue,
 ):

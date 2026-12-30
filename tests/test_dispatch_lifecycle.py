@@ -124,9 +124,11 @@ async def test_ownership_loss_during_release_cannot_strand_siblings(
     await assert_released(scheduler, ids)
 
 
+@pytest.mark.parametrize("grace", [0.0, 1.0])
 async def test_late_flight_keeps_new_attempt_visible_to_cancellation(
-    scheduler, monkeypatch
+    scheduler, monkeypatch, grace
 ):
+    scheduler.cancellation_grace_period = grace
     queue = scheduler.queue_manager
     work = task()
     jid = await queue.submit_task(work, 1)
@@ -147,6 +149,8 @@ async def test_late_flight_keeps_new_attempt_visible_to_cancellation(
         ]
 
     monkeypatch.setattr(scheduler.worker_pool, "execute_reserved", delayed)
+    old_cancel = AsyncMock()
+    monkeypatch.setattr(scheduler.worker_pool.workers["first"], "cancel", old_cancel)
     cancel = AsyncMock()
     monkeypatch.setattr(scheduler.worker_pool.workers["second"], "cancel", cancel)
     try:
@@ -160,14 +164,26 @@ async def test_late_flight_keeps_new_attempt_visible_to_cancellation(
                 if wid == "first":
                     await queue.db.zadd(queue.processing_key, {jid: 0})
                     assert await queue.reap_expired() == 1
+            await scheduler._check_cancellations()
+            old_cancel.assert_awaited_once()
+            cancel.assert_not_awaited()
+            assert runs[0].lost_during_execution and not runs[1].cancelled
             resume["first"].set()
             await runs[0].run
             assert await queue.get_result(jid) is None
             assert scheduler.running_jobs.get(jid) is runs[1]
             assert await scheduler.cancel_job(jid)
-            cancel.assert_awaited_once()
+            timer = runs[1].cancel_timer
+            if grace:
+                cancel.assert_not_awaited()
+                assert timer and not timer.cancelled()
+            else:
+                cancel.assert_awaited_once()
+                assert timer is None
             resume["second"].set()
             await runs[1].run
+            if timer:
+                assert timer.cancelled()
             assert (await queue.get_result(jid)).status == JobStatus.CANCELLED
     finally:
         for event in resume.values():
