@@ -179,11 +179,13 @@ def test_cli_runs_registered_handler_in_private_redis_and_recommends(
         "from gpu_utilizer import gpu\n"
         "@gpu(batch_size='auto', concurrency=1, memory=0)\n"
         "def inference(inputs):\n"
-        "    return [sum(row) for row in inputs]\n",
+        "    return [len(row) for row in inputs]\n",
         encoding="utf-8",
     )
     inputs = tmp_path / "inputs.json"
-    inputs.write_text("[[100001, 2], [3, 4]]", encoding="utf-8")
+    # A numeric marker can also occur in the fractional digits of p95_ms.
+    marker = "private-trial-input-100001"
+    inputs.write_text(json.dumps([[marker, 2], [3, 4]]), encoding="utf-8")
     runner = CliRunner()
     args = [
         "optimize",
@@ -203,7 +205,7 @@ def test_cli_runs_registered_handler_in_private_redis_and_recommends(
     ]
     result = runner.invoke(main, args + ["--apply"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
-    assert "100001" not in result.stdout
+    assert marker not in result.stdout
     report = json.loads(result.stdout)
     assert json.loads((tmp_path / "report.json").read_text()) == report
     assert report["handler"] == "trial_model.inference"
