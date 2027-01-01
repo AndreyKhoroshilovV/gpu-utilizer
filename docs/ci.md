@@ -16,6 +16,12 @@ CI does not publish packages or images. A CUDA image build on a CPU runner check
 
 The quality job also regenerates protobuf bindings, checks provider contracts with optional SDKs and runs a small cluster simulation and Redis restart test. For a two-host deployment, follow the [operator test](dashboard.md).
 
+## README badges
+
+After a successful push check on the current `main` commit, the [badge workflow](../.github/workflows/badges.yml) publishes Linux CPU test counts and line and branch coverage from the Python 3.11 job. Both READMEs display the same [metrics](https://github.com/AndreyKhoroshilovV/gpu-utilizer/tree/badges). Failed checks leave the last successful measurements visible. The CI badge shows the current status. PyPI supplies the package version.
+
+For the CUDA badge, use the setup below with an empty, dedicated Redis database (index above zero). Replace the final pytest command with `uv run --no-sync python -m scripts.cuda_badge --publish`. This runs the suite and pushes the OS, package version and counts to the `badges` branch on `origin` only after both live classification tests pass and pytest succeeds. Use `--output cuda.json` instead of `--publish` to preview locally. Ordinary pytest runs never publish.
+
 ## Full suite with CUDA
 
 Use an idle GPU with NVML, CUDA-enabled PyTorch, a dedicated Redis test database and `redis-server` on PATH for the load tests. Classification needs `.bench-cache/resnet18.pth`. [Prepare weights](load.md#setup) if it is missing. The test verifies SHA-256 before loading the model. Set `GPU_BENCH_WEIGHTS` to use another directory.

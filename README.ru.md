@@ -1,11 +1,13 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![PyPI 0.5.1](https://img.shields.io/badge/PyPI-0.5.1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.5.1/)
-[![Тесты v0.4.0 в Windows с CUDA — пройдено 1903, пропущено 4](https://img.shields.io/badge/v0.4.0_Windows_CUDA-1903_passed_%C2%B7_4_skipped-18794E?logo=pytest&logoColor=white)](#что-ещё-не-тестировали)
-[![Покрытие строк v0.4.0 в Windows и Linux 100%](https://img.shields.io/badge/v0.4.0_coverage_Windows_%2B_Linux-100%25-16845E)](docs/ci.ru.md#покрытие-кода)
+[![PyPI](https://img.shields.io/pypi/v/gpu-utilizer?logo=pypi&logoColor=white&color=7951C4)](https://pypi.org/project/gpu-utilizer/)
+[![Тесты Linux CPU](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Ftests.json)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
+[![Тесты CUDA](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Fcuda.json)](#что-ещё-не-тестировали)
+[![Покрытие строк](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Flines.json)](docs/ci.ru.md#покрытие-кода)
+[![Покрытие ветвей](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Fbranches.json)](docs/ci.ru.md#покрытие-кода)
 [![Проверки Ruff и ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#проверки)
-[![Лицензия MIT](https://img.shields.io/badge/license-MIT-346AAF)](LICENSE)
+[![Лицензия MIT](https://img.shields.io/github/license/AndreyKhoroshilovV/gpu-utilizer?color=346AAF)](LICENSE)
 
 **GPU Utilizer** собирает совместимые задания в батчи и передаёт их Python-функции. Для первого запуска достаточно Python 3.11+ и проекта uv. Оставьте `GPU_UTIL_URL` незаданной.
 

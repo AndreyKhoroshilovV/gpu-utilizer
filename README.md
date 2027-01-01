@@ -1,11 +1,13 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![PyPI 0.5.1](https://img.shields.io/badge/PyPI-0.5.1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.5.1/)
-[![v0.4.0 Windows CUDA tests — 1903 passed, 4 skipped](https://img.shields.io/badge/v0.4.0_Windows_CUDA-1903_passed_%C2%B7_4_skipped-18794E?logo=pytest&logoColor=white)](#what-remains-untested)
-[![v0.4.0 Windows and Linux line coverage 100%](https://img.shields.io/badge/v0.4.0_coverage_Windows_%2B_Linux-100%25-16845E)](docs/ci.md#code-coverage)
+[![PyPI](https://img.shields.io/pypi/v/gpu-utilizer?logo=pypi&logoColor=white&color=7951C4)](https://pypi.org/project/gpu-utilizer/)
+[![Linux CPU tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Ftests.json)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
+[![CUDA tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Fcuda.json)](#what-remains-untested)
+[![Line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Flines.json)](docs/ci.md#code-coverage)
+[![Branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FAndreyKhoroshilovV%2Fgpu-utilizer%2Fbadges%2Fbranches.json)](docs/ci.md#code-coverage)
 [![Ruff and ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#development)
-[![MIT license](https://img.shields.io/badge/license-MIT-346AAF)](LICENSE)
+[![MIT license](https://img.shields.io/github/license/AndreyKhoroshilovV/gpu-utilizer?color=346AAF)](LICENSE)
 
 **GPU Utilizer** groups compatible jobs into batches and calls your Python function. Start in a Python 3.11+ project with uv. Leave `GPU_UTIL_URL` unset.
 

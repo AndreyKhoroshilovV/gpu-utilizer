@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: ["**"]  # Tag pushes enter through release.yml.
+    branches-ignore: [badges]  # Tag pushes enter through release.yml.
   workflow_dispatch:
   workflow_call:
     outputs:
@@ -103,14 +103,24 @@ jobs:
           uv sync --locked --extra monitoring --extra aws --extra gcp --extra kubernetes --group coverage
           # Exercise tensor and image adapters with CPU wheels matching uv.lock.
           uv pip install --torch-backend=cpu "torch==2.15.0" "torchvision==0.29.2" "pillow==13.0.0"
-          .venv/bin/python -B -m coverage run -m pytest -m "not gpu"
+          .venv/bin/python -B -m coverage run -m pytest -m "not gpu" --junitxml="$RUNNER_TEMP/results.xml"
           .venv/bin/python -B -m coverage combine
           # coverage.py's built-in threshold mixes line and branch counts.
           if ! .venv/bin/python -B -m coverage json --fail-under=0 -o - |
+            tee "$RUNNER_TEMP/coverage.json" |
             .venv/bin/python -B -m scripts.check_coverage; then
             .venv/bin/python -B -m coverage report --show-missing --skip-covered --fail-under=0
             exit 1
           fi
+      - name: Collect README metrics
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: .venv/bin/python -m scripts.badges collect "$RUNNER_TEMP/coverage.json" "$RUNNER_TEMP/results.xml" "$RUNNER_TEMP/metrics.json"
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.11' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: badge-metrics
+          path: ${{ runner.temp }}/metrics.json
+          retention-days: 1
       - name: Run CPU tests including real Redis and live HTTP and gRPC
         if: matrix.python != '3.11'
         run: |
