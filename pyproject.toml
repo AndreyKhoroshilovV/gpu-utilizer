@@ -188,6 +188,8 @@ module = [
 ignore_missing_imports = true
 
 [tool.coverage.run]
+# Share the CI branch setting with spawned workers. Local runs default to lines.
+branch = "${GPU_UTILIZER_COVERAGE_BRANCH-false}"
 # Use the same paths when combining Windows CUDA and Linux CPU runs.
 relative_files = true
 source = ["gpu_utilizer"]

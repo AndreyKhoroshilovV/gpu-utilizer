@@ -24,8 +24,12 @@ class StandaloneWorker:
         worker_id: str | None = None,
         gpu_ids: list[int] | None = None,
         mig_uuid: str | None = None,
+        *,
+        settings: Settings | None = None,
+        device_uuids: dict[int, str] | None = None,
+        wait_for_lease: bool = False,
     ):
-        base = get_settings()
+        base = settings or get_settings()
         settings = self.settings = Settings.model_validate(
             {
                 **base.model_dump(),
@@ -34,6 +38,10 @@ class StandaloneWorker:
                 "mig_uuid": mig_uuid if mig_uuid is not None else base.mig_uuid,
             }
         )
+        runtime = settings.worker_options()
+        if device_uuids is not None:
+            runtime["device_uuids"] = dict(device_uuids)
+        self.shutdown = asyncio.Event()
         self.queue_manager = QueueManager(**settings.queue_options())
         self.scheduler = GPUScheduler(
             queue_manager=self.queue_manager,
@@ -51,9 +59,9 @@ class StandaloneWorker:
             vram_reserve_mb=settings.vram_reserve_mb,
             vram_stall_timeout=settings.vram_stall_timeout,
             handler_modules=settings.handler_modules,
-            runtime_config=settings.worker_options(),
+            runtime_config=runtime,
+            allocation_stop=self.shutdown if wait_for_lease else None,
         )
-        self.shutdown = asyncio.Event()
         self.ready = asyncio.Event()
         self.stopped = asyncio.Event()
         self.is_running = False
@@ -73,6 +81,8 @@ class StandaloneWorker:
         try:
             await self.queue_manager.connect()
             await self.scheduler.start()
+            if self.shutdown.is_set():
+                return
             self.ready.set()
             logging.info(
                 "GPU agent %s ready on %s",
@@ -119,6 +129,11 @@ async def run_agent(
 ) -> None:
     """Launch a configured agent with signal handling."""
     worker = StandaloneWorker(worker_id=agent_id, gpu_ids=gpu_ids, mig_uuid=mig_uuid)
+    await serve_agent(worker)
+
+
+async def serve_agent(worker: StandaloneWorker) -> None:
+    """Drain a configured agent on SIGINT or SIGTERM, restoring caller handlers."""
     loop = asyncio.get_running_loop()
     previous = {}
     if threading.current_thread() is threading.main_thread():

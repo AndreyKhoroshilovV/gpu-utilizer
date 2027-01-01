@@ -7,6 +7,7 @@ import json
 import logging
 import socket
 import time
+from contextlib import suppress
 from typing import cast
 from uuid import uuid4
 
@@ -198,11 +199,13 @@ class AgentRegistry:
         *,
         mig_uuid: str | None = None,
         cpu_limit: float = 90,
+        expected_devices: dict[int, str] | None = None,
     ):
         self.qm = qm
         self.agent_id = agent_id
         self.gpu_ids = gpu_ids
         self.cpu_limit = cpu_limit
+        self.expected_devices = expected_devices
         self.mig_uuid = mig_selector(mig_uuid, gpu_ids)
         self._mig: MigIdentity | None = None
         self.token = uuid4().hex
@@ -224,9 +227,45 @@ class AgentRegistry:
     async def acquire(self) -> None:
         """Reserve the agent identity and all requested GPU leases atomically."""
         async with self._lease_lock:
-            await self._acquire()
+            if not await self._acquire():
+                raise RuntimeError(
+                    "Agent ID or GPU already leased. Use API_ONLY=true for extra HTTP processes."
+                )
 
-    async def _acquire(self) -> None:
+    async def acquire_for_allocation(self, stop: asyncio.Event) -> bool:
+        """Allow one stale lease to expire after an abrupt allocation turnover."""
+        # A previous agent can die just after its heartbeat. Include one second
+        # for polling, even when the next allocation starts immediately.
+        limit = self.ttl + 1
+        deadline = asyncio.timeout(limit)
+        waiting = False
+        try:
+            async with deadline, self._lease_lock:
+                while not stop.is_set():
+                    # Check the UUIDs and atomically claim all keys every time.
+                    # Only a definite conflict is retryable.
+                    if await self._acquire():
+                        if stop.is_set():
+                            await self._release()
+                            return False
+                        return True
+                    if not waiting:
+                        logger.info(
+                            "Waiting up to %ss for the previous GPU lease", limit
+                        )
+                        waiting = True
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(0.5):
+                            await stop.wait()
+                return False
+        except TimeoutError as exc:
+            if not deadline.expired():
+                raise
+            raise RuntimeError(
+                f"Could not acquire the agent ID and GPU leases within {limit}s"
+            ) from exc
+
+    async def _acquire(self) -> bool:
         if self.locks:
             raise RuntimeError("The agent already has a lease")
         locks = [f"{self.prefix}:owner:{self.agent_id}"]
@@ -251,6 +290,13 @@ class AgentRegistry:
             locks.extend(
                 f"{prefix}:gpu:{key}" for prefix in prefixes for key in devices
             )
+        if (
+            self.expected_devices is not None
+            and acquired_devices != self.expected_devices
+        ):
+            raise RuntimeError(
+                "GPU identities changed since allocation. Refusing the lease"
+            )
         keys = [self.prefix, self.key, *locks, *parents]
         # A restarted scheduler may reuse this registry. Never make a fence
         # or a pending operator command from a prior acquisition valid again.
@@ -274,15 +320,14 @@ class AgentRegistry:
                 logger.warning("Cannot roll back GPU acquisition", exc_info=True)
             raise
         if not acquired:
-            raise RuntimeError(
-                "Agent ID or GPU already leased. Use API_ONLY=true for extra HTTP processes."
-            )
+            return False
         self.token = token
         self.devices = acquired_devices
         self._mig = identity
         self.revision = ""
         self.locks = locks
         self._parents = parents
+        return True
 
     def matches_device(self, gpu_id: int, reported: str | None) -> bool:
         """A missing UUID is handled by telemetry policy. A different UUID is fatal."""

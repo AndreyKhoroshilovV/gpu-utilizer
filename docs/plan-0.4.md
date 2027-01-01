@@ -1,5 +1,7 @@
 # GPU Utilizer 0.4.0 implementation plan
 
+[Русский](plan-0.4.ru.md)
+
 | Phase | Existing implementation | Work and check | State |
 | --- | --- | --- | --- |
 | 1 | Python SDK, local queue, HTTP and gRPC, Redis leases, scoped access, 708 passing tests | Preserve the working tree, extend optional task and result fields and run protocol tests | Protocol and SDK regression tests passed |

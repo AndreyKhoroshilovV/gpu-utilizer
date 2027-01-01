@@ -67,6 +67,18 @@ def _integer(raw: str) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
+def library_threads_from_env() -> int:
+    """Return the largest configured OpenMP/MKL team, or zero for auto tuning."""
+    # OpenMP accepts a comma-separated team size for each nesting level.
+    teams = [
+        _integer(part.strip()) or 0
+        for part in os.getenv("OMP_NUM_THREADS", "").split(",")
+    ]
+    return max(
+        math.prod(teams), _integer(os.getenv("MKL_NUM_THREADS", "").strip()) or 0
+    )
+
+
 def _cgroup(root: Path) -> tuple[int | None, int | None]:
     """Read v2, falling back to v1 quotas and memory headroom."""
     spec = _read(root / "cpu.max").split()
@@ -487,15 +499,9 @@ class CPUManager:
         )
         self.free_mb = await asyncio.to_thread(_available_mb)
         cfg = dict(self.pool.runtime_config or {})
-        # OpenMP accepts a comma-separated team size for each nesting level.
-        teams = [
-            _integer(part.strip()) or 0
-            for part in os.getenv("OMP_NUM_THREADS", "").split(",")
-        ]
-        env = max(
-            math.prod(teams), _integer(os.getenv("MKL_NUM_THREADS", "").strip()) or 0
+        self.manual = (
+            cfg.get("worker_cpu_threads") or library_threads_from_env() or None
         )
-        self.manual = cfg.get("worker_cpu_threads") or env or None
         cfg["adaptive_cpu"] = True
         if not self.manual:
             cfg["worker_cpu_threads"] = 1

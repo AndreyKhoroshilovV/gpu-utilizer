@@ -431,7 +431,7 @@ class Forecaster:
                     sampled = True
                     continue
                 try:
-                    t = GPUTask.model_validate_json(raw)
+                    t = GPUTask.from_stored(raw)
                 except ValueError:
                     sampled = True
                     continue

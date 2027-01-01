@@ -3,11 +3,50 @@
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, ClassVar, Dict, List, Literal, Optional
+from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+)
 
 from .json_values import normalize_keys
+
+MAX_QUEUE_NAME_LENGTH = 128
+_STORED_TASK = object()
+
+
+def validate_queue_name(name: str) -> str:
+    """Keep exact routing and idempotency keys representable in --queues."""
+    if (
+        not isinstance(name, str)
+        or not 1 <= len(name) <= MAX_QUEUE_NAME_LENGTH
+        or name != name.strip()
+        or any(c in name for c in ",\r\n\0")
+    ):
+        raise ValueError(
+            f"Queue names (QUEUES) must be 1-{MAX_QUEUE_NAME_LENGTH} characters without "
+            "commas, CR, LF, NUL or surrounding whitespace"
+        )
+    return name
+
+
+def _queue_name(name: str, info: ValidationInfo) -> str:
+    # Existing jobs retain their exact routing key. Trimming could send them
+    # to another queue. The original length bounds still apply.
+    return name if info.context is _STORED_TASK else validate_queue_name(name)
+
+
+QueueName = Annotated[
+    str,
+    Field(min_length=1, max_length=MAX_QUEUE_NAME_LENGTH),
+    AfterValidator(_queue_name),
+]
 
 
 class TaskType(str, Enum):
@@ -51,6 +90,13 @@ class GPUTask(BaseModel):
 
     _json_keys = field_serializer("resume_state", when_used="json")(normalize_keys)
 
+    @classmethod
+    def from_stored(cls, raw: bytes | str | dict) -> "GPUTask":
+        """Restore an accepted job from Redis or worker IPC, never a request."""
+        if isinstance(raw, dict):
+            return cls.model_validate(raw, context=_STORED_TASK)
+        return cls.model_validate_json(raw, context=_STORED_TASK)
+
     # Task identification
     task_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     task_type: TaskType = TaskType.INFERENCE
@@ -80,7 +126,7 @@ class GPUTask(BaseModel):
     input_from: str | None = Field(default=None, min_length=1)
     callback_url: str | None = None
     deadline: Optional[datetime] = Field(default=None, description="Task deadline")
-    queue: str = Field(default="default", min_length=1, max_length=128)
+    queue: QueueName = "default"
     max_concurrent_batches: int | None = Field(
         default=None,
         gt=0,

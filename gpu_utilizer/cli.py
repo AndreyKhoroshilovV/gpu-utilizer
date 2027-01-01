@@ -23,6 +23,8 @@ from .diagnostics import benchmark, doctor
 from .launcher import run
 from .models.task import GPUTask, Priority
 from .optimize import optimize
+from .slurm.cli import slurm
+from .slurm.job import queue_names
 from .starter import demo, init
 
 
@@ -78,6 +80,7 @@ def main(debug: bool = False, log_level: str | None = None) -> None:
         "recommend",
         "demo",
         "deps",
+        "slurm",
         "run",
     }:
         return
@@ -91,6 +94,7 @@ def main(debug: bool = False, log_level: str | None = None) -> None:
 main.add_command(doctor)
 main.add_command(deps)
 main.add_command(run)
+main.add_command(slurm)
 main.add_command(benchmark)
 main.add_command(optimize)
 main.add_command(init)
@@ -196,7 +200,7 @@ def agent(
     from .workers.standalone_worker import run_agent
 
     if queues is not None:
-        os.environ["QUEUES"] = json.dumps([v.strip() for v in queues.split(",")])
+        os.environ["QUEUES"] = json.dumps(queue_names(queues))
         get_settings.cache_clear()
     devices = [int(value) for value in gpu_ids.split(",")] if gpu_ids else None
     if devices and (min(devices) < 0 or len(set(devices)) != len(devices)):

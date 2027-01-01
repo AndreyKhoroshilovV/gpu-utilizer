@@ -19,8 +19,10 @@ from gpu_utilizer.models.task import GPUTask, JobResult, JobStatus
 @asynccontextmanager
 async def local(directory):
     port, password = _port(), secrets.token_hex(24)
+    pidfile = directory / f"redis-{secrets.token_hex(12)}.pid"
     config = (
         f"bind 127.0.0.1\nprotected-mode yes\nport {port}\nrequirepass {password}\n"
+        f"pidfile {pidfile.name}\n"
         'save ""\nappendonly yes\nappendfsync everysec\nauto-aof-rewrite-percentage 0\n'
     )
     exe = shutil.which("redis-server")
@@ -52,7 +54,16 @@ async def local(directory):
             while child.poll() is None:
                 try:
                     info = await q.db.info("server")
-                    assert info["process_id"] == child.pid
+                    # MSYS2 reports its POSIX PID. Use the child's unique
+                    # pidfile for this launch, even when reusing the AOF directory.
+                    expected_pid = (
+                        int(pidfile.read_text(encoding="ascii"))
+                        if os.name == "nt"
+                        else child.pid
+                    )
+                    assert info["process_id"] == expected_pid
+                    assert info["tcp_port"] == port
+                    assert child.poll() is None
                     assert await q.db.config_get("appendonly") == {"appendonly": "yes"}
                     assert await q.db.config_get("appendfsync") == {
                         "appendfsync": "everysec"

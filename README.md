@@ -1,7 +1,7 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![PyPI 0.4.1](https://img.shields.io/badge/PyPI-0.4.1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.4.1/)
+[![PyPI 0.5.0](https://img.shields.io/badge/PyPI-0.5.0-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.5.0/)
 [![v0.4.0 Windows CUDA tests — 1903 passed, 4 skipped](https://img.shields.io/badge/v0.4.0_Windows_CUDA-1903_passed_%C2%B7_4_skipped-18794E?logo=pytest&logoColor=white)](#what-remains-untested)
 [![v0.4.0 Windows and Linux line coverage 100%](https://img.shields.io/badge/v0.4.0_coverage_Windows_%2B_Linux-100%25-16845E)](docs/ci.md#code-coverage)
 [![Ruff and ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#development)
@@ -46,7 +46,7 @@ The queue runs in your process without Redis or credentials. This example sums i
 
 [Русский](README.ru.md) · [Quick start](#quick-start) · [Dashboard](#local-api) · [Local API](#local-api) · [Architecture](#architecture) · [Handlers](#write-a-handler) · [PyTorch](#run-pytorch-inference) · [Access and SSO](docs/auth.md) · [Benchmarks](#benchmarks) · [Configuration](#configuration) · [Development](#development)
 
-[Install 0.4.1 with pip or uv](#installation-and-redis-server) · [Testing limits](#what-remains-untested) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Install 0.5.0 with pip or uv](#installation-and-redis-server) · [Testing limits](#what-remains-untested) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Feature comparison](#feature-comparison) · [Enable joint tuning](#enable-joint-tuning)
 
@@ -75,7 +75,7 @@ A queue helps most when requests arrive in bursts or several models share a GPU.
 
 ✅ Built-in support. 🟡 Partial support, extra configuration or an integration. ➖ No direct equivalent in the base package.
 
-| Feature | GPU Utilizer 0.4 | Celery | Triton | Ray Serve | BentoML |
+| Feature | GPU Utilizer 0.5 | Celery | Triton | Ray Serve | BentoML |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Background jobs and results by ID | ✅ | ✅ | ➖ | ✅ | ✅ |
 | Queue survives service restart | ✅ | ✅ | ➖ | 🟡 | ➖ |
@@ -181,7 +181,7 @@ That checks the connection. For joint tuning, keep the queue busy. Microbatches 
 
 ### Live CUDA demo and queue optimizer
 
-Use an idle GPU and a CUDA build of PyTorch in the [environment with GPU Utilizer 0.4.1](#installation-and-redis-server). These commands start private Redis instances. Install `redis-server` or run `docker pull redis:7-alpine` once with Docker running.
+Use an idle GPU and a CUDA build of PyTorch in the [environment with GPU Utilizer 0.5.0](#installation-and-redis-server). These commands start private Redis instances. Install `redis-server` or run `docker pull redis:7-alpine` once with Docker running.
 
 ```shell
 gpu-util demo --gpu
@@ -197,19 +197,19 @@ By default, `optimize` compares the same classifier at several worker counts and
 
 ### Installation and Redis server
 
-To run the server outside Docker, install the [package from PyPI](https://pypi.org/project/gpu-utilizer/0.4.1/) in a virtual environment with pip, or add it to an existing uv project.
+To run the server outside Docker, install the [package from PyPI](https://pypi.org/project/gpu-utilizer/0.5.0/) in a virtual environment with pip, or add it to an existing uv project.
 
 ```shell
-python -m pip install "gpu-utilizer==0.4.1"
+python -m pip install "gpu-utilizer==0.5.0"
 ```
 
 ```shell
-uv add "gpu-utilizer==0.4.1"
+uv add "gpu-utilizer==0.5.0"
 ```
 
 In a uv project, run CLI commands with `uv run`, for example `uv run gpu-util --version`.
 
-[GitHub Releases](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.4.1) also provides the source archive, SHA-256 checksums and optional [native wheels](docs/native.md) for Windows x64 on CPython 3.11 and 3.14.
+[Release 0.5.0](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.5.0) includes the portable wheel, source archive and SHA-256 checksums. For Windows x64 with CPython 3.11 or 3.14, see the [native wheel instructions](docs/native.md). Slurm requires 0.5.0 or later.
 
 For the server, start with Python 3.11 or 3.12 and Redis 7+ with Lua support. The [starter project](#create-a-project-without-the-repository) runs on CPU. [GPU inference](#run-pytorch-inference) uses the same submission API.
 
@@ -332,7 +332,7 @@ In Bash, run `ALLOW_UNAUTHENTICATED=true gpu-util demo`. Anyone who can reach th
 
 ### Experiment in one Python process
 
-With Python 3.11+ and [GPU Utilizer 0.4.1](#installation-and-redis-server) installed, leave `GPU_UTIL_URL` unset to try `@gpu` locally. From a source checkout, run the [example](examples/zero_config.py) with uv.
+With Python 3.11+ and [GPU Utilizer 0.5.0](#installation-and-redis-server) installed, leave `GPU_UTIL_URL` unset to try `@gpu` locally. From a source checkout, run the [example](examples/zero_config.py) with uv.
 
 ```shell
 uv run --locked gpu-util run examples.zero_config
@@ -663,6 +663,10 @@ The static server `API_KEY` grants client permissions. Administration requires a
 
 To [distribute jobs across servers](docs/cluster.md), run `gpu-util serve --api-only` on the API host and `gpu-util agent` on each GPU server. Keep one Redis primary and a shared artifact directory. With `PLACEMENT_MODE=auto` each agent compares compatible peers as they appear.
 
+On a [Slurm cluster](docs/slurm.md), request GPUs once and let the agents process many Redis jobs during that allocation. Preview a one-hour request for one GPU on each of two nodes with `gpu-util slurm submit --time 01:00:00 --nodes 2 --dry-run`. If you already have an allocation, run `srun --ntasks-per-node=1 gpu-util slurm agent`.
+
+Queue names must be 1–128 characters long. Commas, leading or trailing whitespace, CR, LF and NUL are invalid. In `--queues`, commas separate names. For example, `--queues images,urgent` selects two queues.
+
 | Operator question | Where to look |
 | --- | --- |
 | Which GPU was selected and why? | [Placement decisions and SLOs](docs/cluster.md) · [Dashboard](docs/dashboard.md) |
@@ -680,7 +684,7 @@ Use `gpu-util cluster status` with an administrator credential. Try `gpu-util cl
 Prebuilt Linux x64 images are available from [GitHub Container Registry](https://github.com/AndreyKhoroshilovV/gpu-utilizer/pkgs/container/gpu-utilizer). Choose `api` for the API and dashboard, `cuda12` for CuPy, or `pytorch` for PyTorch.
 
 ```shell
-docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.4.1-api
+docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.5.0-api
 ```
 
 Configure `ADMIN_API_KEY` or [an identity provider](docs/auth.md) before starting the API. Use HTTPS and gRPC with TLS across the network. Restrict Redis access and run only trusted handlers.
@@ -813,7 +817,7 @@ The [two-GPU](tests/test_multi_gpu.py) and [two-host](tests/test_cluster_hosts.p
 | Authentication | Local [Keycloak 26.8.4](docs/auth.md#keycloak), Chrome login, group permissions, key issuance and revocation, OAuth over HTTP and gRPC. [JWT checks](tests/test_identity.py) | Other identity providers, an external HTTPS proxy and live Teleport Application Access |
 | Sustained load and failures | [30 minutes of traffic](docs/load-soak.json), a Redis restart and worker termination | A 24-hour run and Redis primary failover |
 
-[GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml) runs CPU tests on Ubuntu with Python 3.11–3.14. The [CI workflow](.github/workflows/ci.yml) measures line coverage on Python 3.11 and tests the installed wheel against Redis 7.
+[GitHub Actions](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml) runs CPU tests on Ubuntu with Python 3.11–3.14. [CI](docs/ci.md#code-coverage) reports line and branch coverage separately on Python 3.11 and tests the installed wheel against Redis 7. A [Slurm integration job](docs/slurm.md#reproduce-the-integration-tests) starts a disposable cluster and checks allocation, drain and crash recovery.
 
 ## Configuration
 

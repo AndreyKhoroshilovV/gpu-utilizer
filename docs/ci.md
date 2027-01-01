@@ -8,6 +8,7 @@
 |---|---|
 | quality | Ruff checks code, imports and formatting on Python 3.11. ty checks types and treats warnings as failures. See the [local commands](../README.md#development). The Linux runner installs Redis and runs [AOF replay and stale attempt rejection](recovery.md) in a dedicated step. A missing test, missing observation, failure or skip fails this step. |
 | test | Ubuntu installs dependencies from `uv.lock` on Python 3.11, 3.12, 3.13 and 3.14. Tests without the `gpu` marker use a local Redis 8 service. This includes HTTP and gRPC tests. Python 3.11 also requires at least 98% line coverage. |
+| slurm | The [Slurm workflow](../.github/workflows/slurm.yml) starts a single-node cluster in an internal Docker network. It runs the installed package against real Slurm and Redis with simulated GPU telemetry. You can [run it with CUDA locally](slurm.md#reproduce-the-integration-tests). |
 | wheel | Build a wheel from the source distribution. Verify version, tag, license, both CLI entry points and dashboard files in a clean environment. Run the local queue example, dependency report and local diagnostics without a server. The [installed package test](../scripts/release_smoke.py) creates a project, checks rejection without a key, issues a temporary key, runs gRPC and HTTP jobs against Redis 7 and checks rejection after revocation. The `distributions` artifact contains the source archive, wheel and `SHA256SUMS`. |
 | image | Build `api`, `cuda12`, `pytorch` and `dev`. Check the CLI and write access to the artifact directory in each image. For `api` and `dev` also check HTTP, gRPC and rejection of unauthenticated submissions. |
 
@@ -38,6 +39,26 @@ On Linux, set the same variables with `export`. Containers need `docker run --gp
 Use `-rs` to show skip reasons. A single RTX 3070 covered CUDA Graphs, parallel streams, transfers, the model cache and classification with cold and preloaded models. The physical two-GPU test needs another card. Linux skips the [non-Linux MPS startup check](../tests/test_mps.py), which ran on Windows.
 
 ## Code coverage
+
+The [coverage check](../scripts/check_coverage.py) compares the raw counts for lines and branches separately. The project requires at least 98% of executable Python lines. Its branch count is reported for comparison. The `gpu_utilizer/slurm` package requires 100% of lines and branches in the Python 3.11 CPU suite. The standalone Slurm workflow measures its own coverage across the installed client and agent processes, including failure scenarios. Its results are independent of the contract tests that simulate Slurm commands.
+
+To check Slurm locally from the repository root in Bash, use an environment with the `dev` and `coverage` groups. The subshell keeps the branch option local to this run. Use separate data files for line-only and branch measurements.
+
+```bash
+(
+  set -euo pipefail
+  export GPU_UTILIZER_COVERAGE_BRANCH=true COVERAGE_RCFILE="$PWD/pyproject.toml"
+  export COVERAGE_FILE="$(mktemp -d)/.coverage"
+  uv run --no-sync python -m coverage run -m pytest -q tests/test_slurm.py tests/test_slurm_lease.py
+  uv run --no-sync python -m coverage combine
+  uv run --no-sync python -m coverage json --include='gpu_utilizer/slurm/*' --fail-under=0 -o - |
+    uv run --no-sync python -m scripts.check_coverage --slurm-only
+)
+```
+
+The disposable cluster must exercise 100% of Slurm lines and branch outcomes independently of the unit suite. This includes fault injection at the CLI, OS and GPU discovery boundaries, with simulated MIG identities. Process data is combined inside the container. Only the test log and coverage summary persist in CI.
+
+### Historical line coverage
 
 The December 30, 2026 badge reports **100% line coverage** across Windows and Linux (18,101 of 18,101 measured Python statements). The Windows suite with CPython 3.11.14, Redis 8.12.2, PyTorch 2.16.0 and an RTX 3070 passed 1,903 tests. The four skips require POSIX locks, a second physical GPU or a second GPU host.
 

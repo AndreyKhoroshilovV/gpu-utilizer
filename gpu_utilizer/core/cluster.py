@@ -15,7 +15,7 @@ from uuid import uuid4
 from zlib import crc32
 
 from ..handlers import resolve_handler_name
-from ..models.task import GPUTask, JobResult
+from ..models.task import GPUTask, JobResult, validate_queue_name
 from ..models.worker import has_telemetry, reclaimable_model_mb
 from . import queue_scripts
 from .admission import Placement
@@ -1120,12 +1120,13 @@ class Cluster:
         )
 
     async def redirect(self, jid: str, t: GPUTask, queue: str) -> bool:
+        validate_queue_name(queue)
         if t._enqueued_at is None:
             return False
         raw = await self.q.db.hget(self.q.queue_prefix + ":job:" + jid, "task")
         if not raw:
             return False
-        actual = GPUTask.model_validate_json(raw)
+        actual = GPUTask.from_stored(raw)
         if actual.queue != t.queue:
             return False
         payload = actual.model_copy(update={"queue": queue}).model_dump_json(

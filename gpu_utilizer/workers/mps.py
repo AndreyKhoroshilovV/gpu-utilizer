@@ -85,7 +85,12 @@ def configure_mps(options: dict, indices: list[int], mig_uuid: str | None) -> st
         percentage = options.get("mps_active_thread_percentage")
         if percentage is not None:
             os.environ["CUDA_MPS_ACTIVE_THREAD_PERCENTAGE"] = str(percentage)
-        os.environ["CUDA_VISIBLE_DEVICES"] = mig_uuid or _device_uuids(indices)
+        assigned = options.get("device_uuids")
+        os.environ["CUDA_VISIBLE_DEVICES"] = mig_uuid or (
+            ",".join(assigned[i] for i in indices)
+            if assigned is not None
+            else _device_uuids(indices)
+        )
         if _probe(os.environ["CUDA_VISIBLE_DEVICES"]):
             return "enabled"
         raise RuntimeError("CUDA reports no active MPS connection")

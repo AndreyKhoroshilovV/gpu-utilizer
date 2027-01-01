@@ -937,7 +937,7 @@ class Runtime:
         entries: Entries = [
             (
                 TaskContext(
-                    (validated := GPUTask(**task)),
+                    (validated := GPUTask.from_stored(task)),
                     job,
                     self.worker_id,
                     self.gpu_ids,
@@ -1006,7 +1006,7 @@ class Runtime:
         try:
             if request[0] == "warmup":
                 models.preferred = request[2] if len(request) > 2 else None
-                reply = ("warmed", self._warmup(GPUTask(**request[1])))
+                reply = ("warmed", self._warmup(GPUTask.from_stored(request[1])))
             elif request[0] == "initialize_cuda":
                 reply = ("initialized", self._initialize_cuda())
             elif request[0] == "cool_down":

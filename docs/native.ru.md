@@ -30,7 +30,7 @@
 uv run --isolated --locked --no-dev --group mypyc --python 3.14.11 python -m scripts.build_native
 uv venv --python 3.14.11 .bench-cache/hybrid
 $bin = (Resolve-Path .bench-cache/hybrid/Scripts).Path
-$wheel = (Resolve-Path dist/native/gpu_utilizer-0.4.1-cp314-cp314-win_amd64.whl).Path
+$wheel = (Resolve-Path dist/native/gpu_utilizer-0.5.0-cp314-cp314-win_amd64.whl).Path
 uv pip install --python "$bin/python.exe" "${wheel}[cinderx]"
 ```
 
@@ -115,8 +115,8 @@ $env:UV_PROJECT_ENVIRONMENT = "$work/venv"
 uv sync --locked --python 3.14.11 --no-install-project --extra pytorch --extra cinderx
 if ($LASTEXITCODE) { throw "uv sync failed" }
 $python = "$work/venv/Scripts/python.exe"
-& $python -m zipfile -e dist/gpu_utilizer-0.4.1-py3-none-any.whl "$work/pure"
-& $python -m zipfile -e dist/native/gpu_utilizer-0.4.1-cp314-cp314-win_amd64.whl "$work/native"
+& $python -m zipfile -e dist/gpu_utilizer-0.5.0-py3-none-any.whl "$work/pure"
+& $python -m zipfile -e dist/native/gpu_utilizer-0.5.0-cp314-cp314-win_amd64.whl "$work/native"
 
 $env:OMP_NUM_THREADS = "1"
 $env:MKL_NUM_THREADS = "1"

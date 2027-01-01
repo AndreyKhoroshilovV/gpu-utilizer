@@ -22,7 +22,14 @@ from ..handlers import (
     batch_owner,
     resolve_handler_name,
 )
-from ..models.task import GPUTask, JobResult, JobStatus, Priority, SystemStatus
+from ..models.task import (
+    GPUTask,
+    JobResult,
+    JobStatus,
+    Priority,
+    SystemStatus,
+    validate_queue_name,
+)
 from ..models.worker import WorkerInfo, has_telemetry
 from ..utils.cleanup import finish_cleanup
 from ..workers.gpu_worker import GPUWorker
@@ -195,6 +202,7 @@ class GPUScheduler:
         adaptive_cpu: bool = False,
         cpu_budget: int | None = None,
         cancellation_grace_period: float = 1.0,
+        allocation_stop: asyncio.Event | None = None,
     ):
         if (
             not math.isfinite(cancellation_grace_period)
@@ -215,7 +223,11 @@ class GPUScheduler:
         self.strict_telemetry = strict_telemetry or bool(
             worker_pool and worker_pool.strict_telemetry
         )
-        self.queues = frozenset(queues) if queues is not None else None
+        self.queues = (
+            frozenset(validate_queue_name(q) for q in queues)
+            if queues is not None
+            else None
+        )
         self.persist_profiles = persist_profiles
         self.adaptive_scheduling = adaptive_scheduling
         self.predictive_warmup = predictive_warmup
@@ -255,6 +267,7 @@ class GPUScheduler:
             self.gpu_ids,
             mig_uuid=mig_uuid,
             cpu_limit=(consolidation or {}).get("cpu_limit", 90),
+            expected_devices=(runtime_config or {}).get("device_uuids"),
         )
         self._pool_options: dict[str, Any] = {
             "auto_scaling": auto_scaling,
@@ -270,6 +283,7 @@ class GPUScheduler:
             "strict_telemetry": self.strict_telemetry,
         }
         self._lifecycle = asyncio.Lock()
+        self._allocation_stop = allocation_stop
         self.is_running = False
         self.lost_ownership = asyncio.Event()
         self.scheduler_task: asyncio.Task | None = None
@@ -519,7 +533,10 @@ class GPUScheduler:
         if not self.worker_pool:
             self.worker_pool = WorkerPool(gpu_ids=self.gpu_ids, **self._pool_options)
         self.worker_pool.progress_callback = self.queue_manager.update_progress
-        await self.registry.acquire()
+        if self._allocation_stop is None:
+            await self.registry.acquire()
+        elif not await self.registry.acquire_for_allocation(self._allocation_stop):
+            return
         # A registered physical device cannot fall back to development VRAM
         # estimates when its driver, telemetry or heartbeat fails.
         physical = any(
@@ -543,6 +560,9 @@ class GPUScheduler:
                 self.cpu = CPUManager(self)
                 await self.cpu.start()
             await self.worker_pool.start()
+            if self._allocation_stop is not None and self._allocation_stop.is_set():
+                await self._stop(grace=0)
+                return
             await self._restore_profiles()
             if self.lost_ownership.is_set() or not await self.registry.publish(
                 self.snapshot()
@@ -550,6 +570,9 @@ class GPUScheduler:
                 raise RuntimeError("Lost GPU ownership during startup")
             self.is_running = True
             await self.cluster.refresh()
+            if self._allocation_stop is not None and self._allocation_stop.is_set():
+                await self._stop(grace=0)
+                return
             self.cluster.start()
             self.scheduler_task = asyncio.create_task(
                 self._scheduler_loop(), name="gpu-scheduler"
@@ -711,6 +734,7 @@ class GPUScheduler:
     def _accepting(self) -> bool:
         return (
             self.is_running
+            and (self._allocation_stop is None or not self._allocation_stop.is_set())
             and not self.lost_ownership.is_set()
             and time.monotonic() < self._lease_deadline
         )

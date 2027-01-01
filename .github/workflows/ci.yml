@@ -16,6 +16,9 @@ permissions:
   contents: read
 
 jobs:
+  slurm:
+    uses: ./.github/workflows/slurm.yml
+
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -82,11 +85,13 @@ jobs:
         with:
           version: "0.9.2"
           enable-cache: true
-      - name: Run CPU tests with line coverage on Python 3.11
+      - name: Check line and branch coverage on Python 3.11
         if: matrix.python == '3.11'
+        shell: bash
         env:
           COVERAGE_RCFILE: ${{ github.workspace }}/pyproject.toml
           COVERAGE_FILE: ${{ runner.temp }}/.coverage
+          GPU_UTILIZER_COVERAGE_BRANCH: "true"
           CUDA_VISIBLE_DEVICES: "-1"
           OMP_NUM_THREADS: "1"
           AWS_EC2_METADATA_DISABLED: "true"
@@ -96,7 +101,12 @@ jobs:
           uv pip install --torch-backend=cpu "torch==2.15.0" "torchvision==0.29.2" "pillow==13.0.0"
           .venv/bin/python -B -m coverage run -m pytest -m "not gpu"
           .venv/bin/python -B -m coverage combine
-          .venv/bin/python -B -m coverage report --show-missing
+          # coverage.py's built-in threshold mixes line and branch counts.
+          if ! .venv/bin/python -B -m coverage json --fail-under=0 -o - |
+            .venv/bin/python -B -m scripts.check_coverage; then
+            .venv/bin/python -B -m coverage report --show-missing --skip-covered --fail-under=0
+            exit 1
+          fi
       - name: Run CPU tests including real Redis and live HTTP and gRPC
         if: matrix.python != '3.11'
         run: |
@@ -139,6 +149,9 @@ jobs:
           smoke/bin/gpu-util --version
           smoke/bin/gpu-util --help
           smoke/bin/gpu-utilizer --help
+          smoke/bin/gpu-util slurm submit --time 01:00:00 --nodes 2 --queues images,urgent --dry-run > slurm-preview.sh
+          grep -Fq -- '--nodes=2' slurm-preview.sh
+          grep -Fq -- '--queues=images,urgent' slurm-preview.sh
           smoke/bin/gpu-util deps --json
           smoke/bin/gpu-util doctor --local --json
           output=$(smoke/bin/python -I "$GITHUB_WORKSPACE/examples/zero_config.py")

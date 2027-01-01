@@ -263,7 +263,7 @@ class Operations:
                     if not row:
                         continue
                     raw_task, packed, ref, out, result = row
-                    task = GPUTask.model_validate_json(raw_task)
+                    task = GPUTask.from_stored(raw_task)
                     refs = keep.setdefault(store.for_task(task).root, set())
                     data = q._deserialize(packed) if packed else None
                     refs.update(job_references(task, data))

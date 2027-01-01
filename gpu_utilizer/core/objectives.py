@@ -11,7 +11,7 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..handlers import resolve_handler_name
-from ..models.task import GPUTask, JobResult, JobStatus
+from ..models.task import GPUTask, JobResult, JobStatus, QueueName
 
 TARGETS = ("target_p50_ms", "target_p95_ms", "target_p99_ms")
 LIMITS = (
@@ -59,7 +59,7 @@ class Policy(BaseModel):
     overload: Literal["best_effort", "reject", "defer", "fallback_queue"] = (
         "best_effort"
     )
-    fallback_queue: str | None = Field(default=None, min_length=1, max_length=128)
+    fallback_queue: QueueName | None = None
     defer_ms: float = Field(default=5000, gt=0, le=3600000)
 
     @model_validator(mode="after")

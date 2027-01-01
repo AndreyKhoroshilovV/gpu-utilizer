@@ -8,6 +8,7 @@ from pydantic import Field, PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ..api.permissions import SCOPES
+from ..models.task import QueueName
 from ..providers.config import ConsolidationConfig
 from ..utils.devices import mig_selector
 
@@ -115,7 +116,7 @@ class Settings(BaseSettings):
     model_warmup: dict[str, str] = Field(default_factory=dict)
     worker_cuda_warmup: bool = False
     scheduling_policy: Literal["priority", "sjf", "fair_share"] = "priority"
-    queues: list[str] | None = None
+    queues: list[QueueName] | None = None
     strict_telemetry: bool = False
     persist_profiles: bool = True
     adaptive_scheduling: bool = True
@@ -236,8 +237,8 @@ class Settings(BaseSettings):
     @field_validator("queues")
     @classmethod
     def validate_queues(cls, queues: list[str] | None) -> list[str] | None:
-        """Reject empty allowlists and blank queue names."""
-        if queues is not None and (not queues or any(not v.strip() for v in queues)):
+        """Reject empty allowlists."""
+        if queues == []:
             raise ValueError("QUEUES must contain at least one non-empty queue name")
         return queues
 

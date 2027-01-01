@@ -19,7 +19,7 @@ from pydantic import (
 from ..artifacts import ArtifactStore, job_references
 from ..core.objectives import LIMITS
 from ..handlers import resolve_handler_name
-from ..models.task import GPUTask
+from ..models.task import GPUTask, QueueName
 from .permissions import ADMIN, READ, Principal
 
 if TYPE_CHECKING:
@@ -73,7 +73,7 @@ class Binding(BaseModel):
     user_id: Name
     team_id: Name | None = None
     project_ids: list[Name] = Field(default_factory=list)
-    queues: list[Name] = Field(default_factory=lambda: ["default"])
+    queues: list[QueueName] = Field(default_factory=lambda: ["default"])
     models: list[Name] = Field(default_factory=list)
     handlers: list[Name] = Field(default_factory=list)
     webhook_urls: list[Name] = Field(default_factory=list)

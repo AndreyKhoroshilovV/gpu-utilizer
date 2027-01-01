@@ -17,6 +17,11 @@ def _uuid(value: str | bytes, prefix: str) -> str:
     return prefix + value[len(prefix) :].lower()
 
 
+def validate_gpu_uuid(value: str) -> str:
+    """Validate a full physical GPU UUID before pinning a worker."""
+    return _uuid(value, "GPU-")
+
+
 def validate_mig_uuid(value: str) -> str:
     """Require the full modern MIG identifier. Reject prefixes and device lists."""
     return _uuid(value, "MIG-")

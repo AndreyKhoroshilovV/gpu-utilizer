@@ -24,7 +24,14 @@ from redis.exceptions import NoScriptError, RedisError
 
 from ..handlers import resolve_handler_name
 from ..models.json_values import normalize_keys as _normalize_result_keys
-from ..models.task import GPUTask, JobResult, JobStatus, Priority, QueueStats
+from ..models.task import (
+    GPUTask,
+    JobResult,
+    JobStatus,
+    Priority,
+    QueueStats,
+    validate_queue_name,
+)
 from ..utils.cleanup import finish_cleanup
 from . import queue_scripts as lua
 from .accounting import Accounting, measurement, placement_data, scope_key
@@ -394,7 +401,9 @@ class QueueManager:
             "version": task.version,
             "task_type": task_type,
             "handler": handler,
-            "queue": task.queue,
+            "queue": task.queue
+            if periodic or replay
+            else validate_queue_name(task.queue),
             "parents": list(dict.fromkeys(task.depends_on)),
             "scheduled_at": task.scheduled_at.timestamp() if task.scheduled_at else 0,
             "max_retries": task.max_retries,
@@ -560,7 +569,7 @@ class QueueManager:
             "depends_on",
         ):
             data.pop(key, None)
-        return GPUTask(**data)
+        return GPUTask.from_stored(data)
 
     async def _repeat(self, schedule_id: str) -> bool:
         raw_task, packed_input, interval = await self.db.hmget(
@@ -603,7 +612,7 @@ class QueueManager:
             return
         for raw in missed:
             try:
-                task = GPUTask.model_validate_json(raw)
+                task = GPUTask.from_stored(raw)
             except (TypeError, ValueError):
                 logger.warning("Cannot record deadline for an unreadable job")
                 continue
@@ -673,7 +682,7 @@ class QueueManager:
         for raw_id, raw_task, queued_at, priority, attempt in rows:
             job_id = raw_id.decode()
             try:
-                task = GPUTask.model_validate_json(raw_task)
+                task = GPUTask.from_stored(raw_task)
                 if queued_at:
                     object.__setattr__(task, "_enqueued_at", float(queued_at))
                 if attempt:
@@ -818,7 +827,7 @@ class QueueManager:
             if not row:
                 continue
             try:
-                task = GPUTask.model_validate_json(row[0])
+                task = GPUTask.from_stored(row[0])
                 if row[4]:
                     task.priority = Priority(int(row[4]))
                 data = self._deserialize(row[1])
@@ -1204,7 +1213,7 @@ class QueueManager:
         raw = await self.db.hget(self.job_key(job_id), "task")
         if not raw:
             return False
-        task = GPUTask.model_validate_json(raw)
+        task = GPUTask.from_stored(raw)
         task.resume_state = resume_state
         task.progress = progress
         return bool(

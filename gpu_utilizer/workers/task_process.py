@@ -98,6 +98,9 @@ def _child_main(
     elif local_device:
         # A local launch pins a visible UUID or explicitly hides all GPUs.
         os.environ["CUDA_VISIBLE_DEVICES"] = local_device
+    elif (assigned := (runtime_config or {}).get("device_uuids")) is not None:
+        # A step can renumber GPUs. Never widen its mask to a host ordinal.
+        os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(assigned[i] for i in gpu_ids)
     elif gpu_ids:
         os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(map(str, gpu_ids))
 

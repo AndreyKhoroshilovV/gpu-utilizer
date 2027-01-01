@@ -1,0 +1,25 @@
+name: Slurm integration
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Slurm, Redis and the installed package
+        run: docker build -f Dockerfile.slurm -t gpu-utilizer:slurm-test .
+      - name: Exercise allocation, recovery and drain with simulated GPU telemetry
+        shell: bash
+        run: |
+          network=$(docker network create --internal "slurm-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+          trap 'docker network rm "$network"' EXIT
+          docker run --rm --init --hostname slurm-test --network "$network" gpu-utilizer:slurm-test

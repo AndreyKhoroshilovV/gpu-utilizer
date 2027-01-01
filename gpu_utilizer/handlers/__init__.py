@@ -42,7 +42,7 @@ from typing import (
 
 from ..artifacts import ArtifactStore
 from ..memory.residency import ModelManager, gpu_model
-from ..models.task import GPUTask, TaskType
+from ..models.task import GPUTask, TaskType, validate_queue_name
 
 if TYPE_CHECKING:
     from ..api.client import GPUUtilizer, HandlerSubmission, Job, JobGroup
@@ -440,6 +440,8 @@ def gpu_task(
     """
 
     _validate_auto_options(batch_size, concurrency, memory)
+    if queue is not None:
+        validate_queue_name(queue)
     if not isinstance(batch_across_users, bool):
         raise ValueError("batch_across_users must be a boolean")
     if batch_isolation not in ("user", "project", "team", "shared"):
