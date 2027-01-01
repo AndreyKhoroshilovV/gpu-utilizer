@@ -17,6 +17,7 @@ from redis.exceptions import RedisError
 from . import __version__
 from .api.client import DEFAULT_URL, GPUUtilizer
 from .api.permissions import CLIENT_SCOPES, SUBMIT
+from .beam.cli import beam
 from .config.settings import get_settings
 from .dependencies import deps
 from .diagnostics import benchmark, doctor
@@ -80,6 +81,7 @@ def main(debug: bool = False, log_level: str | None = None) -> None:
         "recommend",
         "demo",
         "deps",
+        "beam",
         "slurm",
         "run",
     }:
@@ -94,6 +96,7 @@ def main(debug: bool = False, log_level: str | None = None) -> None:
 main.add_command(doctor)
 main.add_command(deps)
 main.add_command(run)
+main.add_command(beam)
 main.add_command(slurm)
 main.add_command(benchmark)
 main.add_command(optimize)

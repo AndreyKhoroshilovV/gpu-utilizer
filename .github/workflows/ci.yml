@@ -36,6 +36,10 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync ty check --error-on-warning
+      - name: Check Beam Pod SDK with simulated transport
+        run: |
+          uv run --no-sync gpu-util beam start --gpu L4 --queues images --dry-run |
+            uv run --isolated --no-project --no-config --python 3.11 --with beam-client==0.2.246 --with beta9==0.1.304 python -I -X utf8 tests/beam_sdk_contract.py
       - name: Verify the generated job and management protocol
         run: |
           uv run --no-sync python -m grpc_tools.protoc -I. --python_out=. --pyi_out=. --grpc_python_out=. gpu_utilizer/api/v1/jobs.proto

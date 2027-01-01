@@ -1,7 +1,7 @@
 # GPU Utilizer
 
 [![CI](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AndreyKhoroshilovV/gpu-utilizer/actions/workflows/ci.yml)
-[![PyPI 0.5.0](https://img.shields.io/badge/PyPI-0.5.0-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.5.0/)
+[![PyPI 0.5.1](https://img.shields.io/badge/PyPI-0.5.1-7951C4?logo=pypi&logoColor=white)](https://pypi.org/project/gpu-utilizer/0.5.1/)
 [![Тесты v0.4.0 в Windows с CUDA — пройдено 1903, пропущено 4](https://img.shields.io/badge/v0.4.0_Windows_CUDA-1903_passed_%C2%B7_4_skipped-18794E?logo=pytest&logoColor=white)](#что-ещё-не-тестировали)
 [![Покрытие строк v0.4.0 в Windows и Linux 100%](https://img.shields.io/badge/v0.4.0_coverage_Windows_%2B_Linux-100%25-16845E)](docs/ci.ru.md#покрытие-кода)
 [![Проверки Ruff и ty](https://img.shields.io/badge/checks-Ruff_%2B_ty-5849C0?logo=ruff&logoColor=white)](#проверки)
@@ -46,7 +46,7 @@ gpu.shutdown()
 
 [English](README.md) · [Быстрый запуск](#быстрый-запуск) · [Панель](#локальный-api) · [Локальный API](#локальный-api) · [Архитектура](#архитектура) · [Свой обработчик](#свой-обработчик) · [PyTorch](#реальный-pytorch) · [Доступ и SSO](docs/auth.ru.md) · [Замеры](#производительность) · [Проверки](#проверки)
 
-[Установка 0.5.0 через pip или uv](#установка-и-сервер-с-redis) · [Что ещё не тестировали](#что-ещё-не-тестировали).
+[Установка 0.5.1 через pip или uv](#установка-и-сервер-с-redis) · [Что ещё не тестировали](#что-ещё-не-тестировали).
 
 [Сравнение решений](#сравнение-решений) · [Как включить полную автоматику](#как-включить-полную-автоматику)
 
@@ -181,7 +181,7 @@ def sum_rows(ctx, rows):
 
 ### Демо на CUDA и подбор конфигурации
 
-В [окружении с GPU Utilizer 0.5.0](#установка-и-сервер-с-redis) установите сборку PyTorch с CUDA и выберите свободную видеокарту. Команды запускают отдельные временные экземпляры Redis. Установите `redis-server` или запустите Docker и один раз выполните `docker pull redis:7-alpine`.
+В [окружении с GPU Utilizer 0.5.1](#установка-и-сервер-с-redis) установите сборку PyTorch с CUDA и выберите свободную видеокарту. Команды запускают отдельные временные экземпляры Redis. Установите `redis-server` или запустите Docker и один раз выполните `docker pull redis:7-alpine`.
 
 ```shell
 gpu-util demo --gpu
@@ -197,19 +197,19 @@ gpu-util recommend measurements.json --jobs 10000 --hourly-rate 0.50 --warm
 
 ### Установка и сервер с Redis
 
-Для запуска сервера без Docker установите [пакет с PyPI](https://pypi.org/project/gpu-utilizer/0.5.0/) через pip в виртуальное окружение или добавьте его в проект с uv.
+Для запуска сервера без Docker установите [пакет с PyPI](https://pypi.org/project/gpu-utilizer/0.5.1/) через pip в виртуальное окружение или добавьте его в проект с uv.
 
 ```shell
-python -m pip install "gpu-utilizer==0.5.0"
+python -m pip install "gpu-utilizer==0.5.1"
 ```
 
 ```shell
-uv add "gpu-utilizer==0.5.0"
+uv add "gpu-utilizer==0.5.1"
 ```
 
 В проекте с uv запускайте команды через `uv run`, например `uv run gpu-util --version`.
 
-[Релиз 0.5.0](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.5.0) содержит переносимый wheel, архив исходников и контрольные суммы SHA-256. Для Windows x64 с CPython 3.11 и 3.14 есть [инструкция по нативным сборкам](docs/native.ru.md). Для работы со Slurm нужна версия 0.5.0 или новее.
+[Релиз 0.5.1](https://github.com/AndreyKhoroshilovV/gpu-utilizer/releases/tag/v0.5.1) содержит переносимый wheel, архив исходников и контрольные суммы SHA-256. Для Windows x64 с CPython 3.11 и 3.14 есть [инструкция по нативным сборкам](docs/native.ru.md). Для работы со Slurm нужна версия 0.5.0 или новее.
 
 Для запуска сервера достаточно Python 3.11 или 3.12 и Redis 7+ с Lua. [Команда `gpu-util init`](#запустить-свой-проект-из-wheel) создаёт модуль `tasks.py` с простым примером. Воркер считает квадраты чисел на CPU, поэтому очередь можно попробовать без видеокарты. Задания для [классификации фотографий на GPU](#реальный-pytorch) отправляются так же.
 
@@ -331,7 +331,7 @@ $env:ALLOW_UNAUTHENTICATED = $null
 
 ### Эксперименты в одном процессе Python
 
-Для локального запуска `@gpu` нужны Python 3.11+ и [GPU Utilizer 0.5.0](#установка-и-сервер-с-redis). Оставьте `GPU_UTIL_URL` незаданной. Из корня репозитория запустите [пример](examples/zero_config.py) через uv.
+Для локального запуска `@gpu` нужны Python 3.11+ и [GPU Utilizer 0.5.1](#установка-и-сервер-с-redis). Оставьте `GPU_UTIL_URL` незаданной. Из корня репозитория запустите [пример](examples/zero_config.py) через uv.
 
 ```shell
 uv run --locked gpu-util run examples.zero_config
@@ -635,6 +635,8 @@ def export(ctx, rows):
 
 На [кластере со Slurm](docs/slurm.ru.md) одна заявка на GPU позволяет обработать много заданий из Redis. Команда `gpu-util slurm submit --time 01:00:00 --nodes 2 --dry-run` покажет заявку на два узла с одной GPU на каждом на час. Если ресурсы уже выделены, запустите `srun --ntasks-per-node=1 gpu-util slurm agent`.
 
+[Агент в Beam Cloud](docs/beam.ru.md) может взять задания из вашей очереди Redis на одной арендованной GPU. Посмотрите план без доступа к облаку командой `gpu-util beam start --gpu L4 --queues images --duration 300 --dry-run`. Только `--apply` создаёт платный Pod. Проверили SDK с имитацией сетевых вызовов. Реальный Pod в Beam не запускали.
+
 Имя очереди должно содержать от 1 до 128 символов. Запятые, пробельные символы по краям, CR, LF и NUL запрещены. В `--queues` запятая разделяет имена. Например, `--queues images,urgent` выбирает две очереди.
 
 | Вопрос оператора | Где посмотреть |
@@ -654,7 +656,7 @@ def export(ctx, rows):
 Готовые образы для Linux x64 доступны в [GitHub Container Registry](https://github.com/AndreyKhoroshilovV/gpu-utilizer/pkgs/container/gpu-utilizer). Выберите `api` для API и панели, `cuda12` для CuPy или `pytorch` для PyTorch.
 
 ```shell
-docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.5.0-api
+docker pull ghcr.io/andreykhoroshilovv/gpu-utilizer:0.5.1-api
 ```
 
 Перед запуском API настройте `ADMIN_API_KEY` или [вход через провайдера](docs/auth.ru.md). Для доступа по сети используйте HTTPS и gRPC с TLS. Ограничьте доступ к Redis и запускайте только доверенные обработчики.
