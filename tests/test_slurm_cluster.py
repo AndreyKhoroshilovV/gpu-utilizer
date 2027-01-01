@@ -358,6 +358,7 @@ exec /usr/bin/sacct "$@"
     wrapper("squeue", "exec sleep 5")
     with pytest.raises(TimeoutError, match="squeue timed out"):
         SlurmClient(timeout=0.2).list_jobs()
+    Path("squeue").unlink()
     # Lose the reply after the controller has accepted the allocation.
     # A retry would create a second held job and a second line in the file.
     wrapper("sbatch", '/usr/bin/sbatch --hold "$@" >>timed-out; exec sleep 10')
